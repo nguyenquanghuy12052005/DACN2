@@ -12,6 +12,11 @@ spec.loader.exec_module(audit_training)
 
 
 class AuditTrainingTests(unittest.TestCase):
+    def test_alarm_threshold_uses_validation_only_and_reports_an_uninformative_case(self):
+        self.assertEqual(audit_training.alarm_threshold([0, 1, 2, 3], [.1, .4, .5, .7]), .4)
+        self.assertEqual(audit_training.alarm_threshold([0, 1, 2, 3], [.9, .9, .2, .2]), .9)
+        self.assertIsNone(audit_training.alarm_threshold([0, 1], [.1, .2]))
+
     def fixture(self, root):
         for part in audit_training.PARTITIONS:
             with (root / (part + "-X.csv")).open("w", newline="") as output:
@@ -40,11 +45,21 @@ class AuditTrainingTests(unittest.TestCase):
             self.assertEqual(audit_training.load(archive), (data, reference))
             if result["baseline"]["available"]:
                 self.assertEqual(result["baseline"]["scores"]["test"]["accuracy"], 1)
+                score = result["random_forest"]["all_features"]["scores"]["test"]
+                self.assertEqual(score["legitimate_fpr"], 0)
+                self.assertEqual(score["flash_recall"], 1)
+                self.assertEqual(result["random_forest"]["all_features"]["per_group"]["test"]["test"]["rows"], 40)
                 x, y, groups = data["test"]
                 data["test"] = (x, [(label + 1) % 4 for label in y], groups)
                 changed = audit_training.audit(data, reference)
                 self.assertEqual(result["baseline"]["rules"], changed["baseline"]["rules"])
                 self.assertEqual(changed["baseline"]["scores"]["test"]["accuracy"], 0)
+                self.assertEqual(changed["baseline"]["scores"]["test"]["legitimate_fpr"], .5)
+                self.assertEqual(changed["baseline"]["scores"]["test"]["worst_group_legitimate_fpr"], .5)
+                self.assertEqual(result["random_forest"]["all_features"]["scores"]["train"],
+                                 changed["random_forest"]["all_features"]["scores"]["train"])
+                self.assertEqual(result["random_forest"]["all_features"]["validation_calibrated_attack_alarm"]["threshold"],
+                                 changed["random_forest"]["all_features"]["validation_calibrated_attack_alarm"]["threshold"])
 
     def test_label_column_in_x_and_row_misalignment_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

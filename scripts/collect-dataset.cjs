@@ -95,7 +95,7 @@ async function main() {
       report.sessions.push(own.sessionId);save();
       const order=scenarioOrder(options.seed+round);
       for(let index=0;index<order.length&&!stopped;index++) {
-        generator=launch(['scripts/generate-traffic.cjs',order[index],`--seconds=${options.seconds}`,`--seed=${options.seed+round*4+index}`,'--engine=mixed'],`generator-${round}-${index}.log`);
+        generator=launch(['scripts/generate-traffic.cjs',order[index],`--seconds=${options.seconds}`,`--seed=${options.seed+round}`,'--engine=mixed'],`generator-${round}-${index}.log`);
         const timeout=Date.now()+(options.seconds+60)*1000;
         while(!generator.ended()) {
           if(stopped)requestStop(path.join(root,'.local-backups/traffic/session.lock'),generator.child.pid,'generator');

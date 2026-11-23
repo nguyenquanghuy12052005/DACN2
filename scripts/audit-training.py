@@ -21,6 +21,23 @@ FEATURES = ("r_no_grease", "rho_ja4", "m_cross", "s_mux", "h_ip", "h_uri",
             "h_query", "r_static", "r_ip", "iat", "l_markov", "t_up")
 
 
+def alarm_threshold(labels, probabilities, max_fpr=.01):
+    """Freeze an alarm operating point using validation observations only."""
+    legitimate = sum(label < 2 for label in labels)
+    attacks = len(labels) - legitimate
+    if not legitimate or not attacks:
+        return None
+    candidates = sorted(set([0., 1., *probabilities]))
+    best, best_recall = 1., -1.
+    for threshold in candidates:
+        fp = sum(label < 2 and score > threshold for label, score in zip(labels, probabilities))
+        tp = sum(label >= 2 and score > threshold for label, score in zip(labels, probabilities))
+        recall = tp / attacks
+        if fp / legitimate <= max_fpr and recall > best_recall:
+            best, best_recall = threshold, recall
+    return float(best)
+
+
 def load(source):
     archive = ZipFile(source) if source.is_file() else None
     try:
@@ -103,22 +120,57 @@ def audit(data, reference):
     try:
         import numpy as np
         from sklearn.tree import DecisionTreeClassifier, export_text
-        from sklearn.metrics import accuracy_score, f1_score
+        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
     except ImportError:
         result["baseline"] = {"available": False, "reason": "Install numpy and scikit-learn to run the diagnostic baseline"}
     else:
         x_train = np.array(data["train"][0])
         y_train = np.array(data["train"][1])
 
-        def fit(columns, labels):
-            model = DecisionTreeClassifier(max_depth=3, min_samples_leaf=5, random_state=42)
+        def metrics(truth, prediction):
+            matrix = confusion_matrix(truth, prediction, labels=[0, 1, 2, 3])
+            legitimate = int(matrix[:2].sum())
+            return {"rows": len(truth), "accuracy": float(accuracy_score(truth, prediction)),
+                    "macro_f1": float(f1_score(truth, prediction, average="macro", labels=[0, 1, 2, 3], zero_division=0)),
+                    "legitimate_fpr": float(matrix[:2, 2:].sum() / legitimate) if legitimate else None,
+                    "flash_recall": float(matrix[1, 1] / matrix[1].sum()) if matrix[1].sum() else None,
+                    "confusion_matrix": matrix.tolist()}
+
+        def fit(columns, labels, forest=False):
+            model = (RandomForestClassifier(n_estimators=100, max_depth=6, min_samples_leaf=2,
+                                           random_state=42, n_jobs=1) if forest else
+                     DecisionTreeClassifier(max_depth=3, min_samples_leaf=5, random_state=42))
             model.fit(x_train[:, columns], labels)
-            scores = {}
-            for partition, (x, y, _) in data.items():
+            scores, group_scores = {}, {}
+            alarm = None
+            if forest:
+                validation_x, validation_y, _ = data["validation"]
+                attack_columns = model.classes_ >= 2
+                validation_prob = model.predict_proba(np.array(validation_x)[:, columns])[:, attack_columns].sum(axis=1)
+                threshold = alarm_threshold(validation_y, validation_prob.tolist())
+                alarm = {"threshold": threshold, "operator": ">", "fit_partition": "validation",
+                         "max_validation_fpr": .01, "scores": {}}
+            for partition, (x, y, groups) in data.items():
                 prediction = model.predict(np.array(x)[:, columns])
-                scores[partition] = {"accuracy": float(accuracy_score(y, prediction)),
-                                     "macro_f1": float(f1_score(y, prediction, average="macro", labels=[0, 1, 2, 3], zero_division=0))}
-            return {"scores": scores, "rules": export_text(model, feature_names=[FEATURES[i] for i in columns])}
+                scores[partition] = metrics(y, prediction)
+                if forest and alarm["threshold"] is not None:
+                    probabilities = model.predict_proba(np.array(x)[:, columns])[:, model.classes_ >= 2].sum(axis=1)
+                    alert = probabilities > alarm["threshold"]
+                    truth = np.array(y) >= 2
+                    alarm["scores"][partition] = {
+                        "legitimate_fpr": float(alert[~truth].mean()) if (~truth).any() else None,
+                        "attack_recall": float(alert[truth].mean()) if truth.any() else None,
+                    }
+                group_scores[partition] = {}
+                for group in sorted({row["split_group_id"] for row in groups}):
+                    mask = np.array([row["split_group_id"] == group for row in groups])
+                    group_scores[partition][group] = metrics(np.array(y)[mask], prediction[mask])
+                group_fprs = [score["legitimate_fpr"] for score in group_scores[partition].values()
+                              if score["legitimate_fpr"] is not None]
+                scores[partition]["worst_group_legitimate_fpr"] = max(group_fprs) if group_fprs else None
+            return {"scores": scores, "per_group": group_scores, "validation_calibrated_attack_alarm": alarm,
+                    "rules": None if forest else export_text(model, feature_names=[FEATURES[i] for i in columns])}
 
         baseline = fit(list(range(12)), y_train)
         baseline["available"] = True
@@ -126,6 +178,25 @@ def audit(data, reference):
         shuffled = fit(list(range(12)), np.random.default_rng(42).permutation(y_train))
         baseline["shuffled_training_labels"] = shuffled["scores"]
         result["baseline"] = baseline
+        behavior_columns = [i for i, feature in enumerate(FEATURES)
+                            if feature not in {"r_no_grease", "rho_ja4", "m_cross", "h_ip"}]
+        transport_columns = [i for i in range(12) if i not in behavior_columns]
+        result["random_forest"] = {
+            "all_features": fit(list(range(12)), y_train, forest=True),
+            "behavior_only": fit(behavior_columns, y_train, forest=True),
+        }
+        result["transport_population_only"] = fit(transport_columns, y_train)
+        for partition in ("validation", "test"):
+            if result["transport_population_only"]["scores"][partition]["macro_f1"] >= .9:
+                warnings.append(partition + ": transport/population-only baseline nearly separates classes; inspect nuisance confounding")
+            if result["splits"][partition]["groups"] < 2:
+                warnings.append(partition + ": only one independent Gateway group; model scores are exploratory")
+            for name, evaluation in result["random_forest"].items():
+                score = evaluation["scores"][partition]
+                if score["legitimate_fpr"] is not None and score["legitimate_fpr"] > 0:
+                    warnings.append(name + "/" + partition + ": legitimate windows falsely predicted as attack; inspect per-group confusion matrices")
+        warnings.append("Blind unseen-tool/workload evaluation is not established by group splitting alone")
+        warnings.append("Validation-calibrated alarm is diagnostic; report its missed attacks as well as FPR and verify on fresh workloads before policy use")
         if all(baseline["scores"][part]["macro_f1"] >= .98 for part in ("validation", "test")):
             warnings.append("A depth-3 tree nearly perfectly separates both holdouts; inspect generator shortcuts and independent workloads")
     result["warnings"] = warnings

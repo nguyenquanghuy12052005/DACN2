@@ -6,7 +6,7 @@ const scenarios = {
   Pure_L7_DDoS: {},
   Mixed_Traffic: {},
 };
-const GENERATOR_VERSION = 'traffic-behavior.v3';
+const GENERATOR_VERSION = 'traffic-behavior.v5';
 
 function parseOptions(args) {
   const [scenario, ...flags] = args;
@@ -29,8 +29,7 @@ function parseOptions(args) {
   const rng = seededRandom(options.seed);
   const population = 3 + Math.floor(rng() * 2);
   const bot = scenario === 'Pure_L7_DDoS' ? population : scenario === 'Mixed_Traffic' ? population - 2 : 0;
-  // Both rate ranges overlap; crowd intent changes offered activity, not tool identity.
-  const rps = Math.round((scenario === 'Normal' ? 2 : 4) + rng() * 8);
+  const rps = scenario === 'Normal' ? 2 + Math.floor(rng() * 4) : 8 + Math.floor(rng() * 9);
   return { ...options, rps: options.rps ?? rps, human: population - bot, bot };
 }
 
@@ -42,49 +41,61 @@ function clientPlans(options) {
   const profiles = [];
   const draw = (low, high) => low + rng() * (high - low);
   const population = options.human + options.bot;
-  const nodeCount = 1;
-  const humanNodes = options.human ? Math.min(Math.floor((options.human - 1) / 2), nodeCount) : 0;
   for (let index = 0; index < population; index++) {
-    const role = index < options.human ? 'human' : 'bot';
-    const node = index < humanNodes || index >= population - (nodeCount - humanNodes);
+    const mixedNodeHuman = options.scenario === 'Mixed_Traffic' && options.seed % 2 === 0;
+    const human = mixedNodeHuman ? index === 0 || index === population - 1 : index < options.human;
+    const role = human ? 'human' : 'bot';
+    const node = index === population - 1;
+    // Consume the same draws for every role so nuisance settings stay paired.
+    const botBehavior = ['poll', 'cache_bust', 'crawl'][Math.floor(rng() * 3)];
     profiles.push({
       role, engine: options.engine === 'mixed' ? (node ? 'node' : 'chrome') : options.engine,
       id: 'client-' + index,
-      // Route/query/UA profiles are shared by both roles.
-      style: ['browse', 'api', 'crawl'][Math.floor(rng() * 3)],
-      static_probability: draw(.15, .65), query_probability: draw(.1, .8),
-      cache_bust_probability: draw(.05, .65), ua_override_probability: draw(0, .3),
-      pause_ms: role === 'human' ? draw(150, 2000) : draw(75, 1500),
-      burst_probability: role === 'human' ? draw(.05, .55) : draw(.2, .8),
+      behavior: role === 'human' ? 'registration_journey' : botBehavior,
+      // Cached browsers and asset-fetching crawlers both occur across sessions.
+      fetch_assets: rng() < .65, query_probability: draw(.1, .5),
+      ua_override_probability: draw(0, .15),
+      dwell_ms: options.scenario === 'Normal' ? draw(1800, 4500) : draw(300, 1400),
+      repeat_probability: draw(.65, .95), pause_ms: draw(30, 250),
     });
   }
   return profiles;
 }
 
 function nextAction(client, courseIds, rng) {
-  const detail = '/courses/' + courseIds[Math.floor(rng() * courseIds.length)];
   const assets = ['/lab/assets/app.css', '/lab/assets/app.js', '/lab/assets/icon.svg'];
-  let route;
-  if (client.last_route === '/lab/page' && rng() < .8) route = assets[Math.floor(rng() * assets.length)];
-  else if (rng() < client.static_probability) route = assets[Math.floor(rng() * assets.length)];
-  else if (rng() < (client.style === 'api' ? .1 : client.style === 'crawl' ? .65 : .4)) route = '/lab/page';
-  else route = rng() < .5 ? '/courses' : detail;
-  // Both roles can register and traverse the same endpoints.
-  const registration = route === detail && rng() < .15;
-  if (registration) route += '/registrations';
-  else if (route.startsWith('/courses') && rng() < client.query_probability) {
-    route += rng() < client.cache_bust_probability
-      ? '?nonce=' + Math.floor(rng() * 1000000)
-      : '?view=' + ['list', 'detail', 'available'][Math.floor(rng() * 3)];
+  let route, registration = false, journeyEnd = false;
+  if (client.behavior === 'registration_journey') {
+    if (!client.journey?.length) {
+      const course = courseIds[Math.floor(rng() * courseIds.length)];
+      const detail = '/courses/' + course;
+      client.journey = ['/lab/page', ...(client.fetch_assets ? assets : []), '/courses', detail];
+      if (rng() < .7) client.journey.push(detail + '/registrations');
+    }
+    route = client.journey.shift();
+    registration = route.endsWith('/registrations');
+    journeyEnd = client.journey.length === 0;
+    if (route === '/courses' && rng() < client.query_probability) route += '?view=available';
+  } else {
+    client.target ??= '/courses/' + courseIds[Math.floor(rng() * courseIds.length)];
+    if (client.behavior === 'crawl') {
+      const routes = ['/lab/page', ...assets, '/courses', ...courseIds.map(id => '/courses/' + id)];
+      route = rng() < client.repeat_probability && client.last_route ? client.last_route : routes[Math.floor(rng() * routes.length)];
+    } else {
+      route = rng() < client.repeat_probability ? client.target : '/courses';
+    }
+    if (client.behavior === 'cache_bust') route += '?nonce=' + Math.floor(rng() * 1000000000);
   }
   client.last_route = route;
+  client.journey_end = journeyEnd;
   return { route, registration, spoof: rng() < client.ua_override_probability };
 }
 
 function nextDelay(client, rng) {
-  // Both legitimate bursts and paced automation occur; no role has zero-only IAT.
-  const burst = rng() < client.burst_probability;
-  return Math.round((burst ? 20 : client.pause_ms) * (.5 + rng()));
+  if (client.behavior === 'registration_journey') {
+    return Math.round((client.journey_end ? client.dwell_ms : 20 + rng() * 100) * (.7 + rng() * .6));
+  }
+  return Math.round(client.pause_ms * (.5 + rng()));
 }
 
 function scenarioOrder(seed) {

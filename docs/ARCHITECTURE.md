@@ -1,5 +1,38 @@
 # Architecture and decisions
 
+## Source-backed experiment controls — 2026-11-23
+
+References were read as source/design evidence, not executed against their demo
+hosts. Implementations below are original DACN2 code; upstream dependencies were
+not added. No external project was found to implement DACN2's exact12-feature
+JA4/H2/window contract end to end.
+
+| Source inspected | Relevant behavior | DACN2 application and boundary |
+| --- | --- | --- |
+| [FRADE README and detector.py,37f85486d800ae96d4ff83000f681a9eab6be5b5](https://github.com/STEELISI/FRADE_CODE/tree/37f85486d800ae96d4ff83000f681a9eab6be5b5), [author design](https://steel.isi.edu/Projects/frade/) | Human-action timing differs from embedded-resource timing; sequence semantics supplement aggregate load | Stateful journeys/fast asset requests/inter-journey dwell retained from v4. No claim of reproducing FRADE's complete dynamics/semantic/deception defenses or detection results. |
+| [QuickPizza arrival-rate example,8807687aaa7dd8b90c54f0d200cca72493870ca8](https://github.com/grafana/quickpizza/blob/8807687aaa7dd8b90c54f0d200cca72493870ca8/k6/foundations/08.arrival-rate.js), [k6 scheduling documentation](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/) | Offered arrivals and available virtual-user capacity differ; response-dependent iteration timing can suppress intended load | Explicit offered/started/all-busy/no-ready counters and existing measured paired-surge check. DACN2 drops ticks under its4client cap; it is not a full k6 open-model executor. |
+| [AWS detector train_baseline_rf.py,3e6f89d4e460a1f7fb7fcaaebeaec3b9c4ba1cfa](https://github.com/j9mbo/pragmatic-ddos-detection-on-aws-cloud-with-lightweight-ml/blob/3e6f89d4e460a1f7fb7fcaaebeaec3b9c4ba1cfa/ml/train_baseline_rf.py), [benign-surge.js](https://github.com/j9mbo/pragmatic-ddos-detection-on-aws-cloud-with-lightweight-ml/blob/3e6f89d4e460a1f7fb7fcaaebeaec3b9c4ba1cfa/load/k6/benign-surge.js) | Train uses explicit holdouts; operating threshold is chosen on validation then applied unchanged to test; benign surge gets its own workload | Fixed model settings in audit, per-group/Flash/FPR diagnostics and explicit lack-of-blind-workload warning. No AWS deployment, binary-label conversion or upstream performance claim is transferred. |
+
+Additional experimental control removes accidental class/transport correlations:
+all four scenarios use one seed per Gateway group, identical population and
+transport positions and nuisance settings. Mixed rotates the Node client role
+across groups. Per-dataset seed/environment hash is validated before training.
+Generator contract v5 separates this design from earlier v4 pilot captures.
+Audit compares full, behavior-only and transport/population-only baselines to
+expose reliance on setup signatures. Per-group FPR is retained even when overall
+accuracy is high. These are diagnostics, not production acceptance or proof of
+unseen-attack generalization. The reference AWS method is binary/one-minute,
+FRADE is user-behavior defense, and our model is four-class/five-second.
+
+Diagnostic RF alarm calibration adapts the validation-frozen operating-point
+principle: sum probabilities for classes2/3, select a strict score>threshold
+using validation to maximize attack recall under an observed FPR budget.01,
+then freeze the threshold for test. Four-class argmax metrics remain reported
+alongside binary alarm metrics; model-specific cuts are not transferable to
+XGBoost or other fits. Missing validation classes leave calibration unavailable.
+Recall is reported even when zero, avoiding a silent "never alert" solution.
+This diagnostic alarm is not wired to any Gateway/client mitigation policy.
+
 ## Report-aligned training capture v2 — 2026-11-08
 
 User requested faithful12feature inputs, labels and protection against bad training

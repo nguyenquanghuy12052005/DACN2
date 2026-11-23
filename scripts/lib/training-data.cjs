@@ -4,6 +4,7 @@ const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {FEATURES,VERSION,replay} = require('./feature-window.cjs');
 const {diagnose} = require('./dataset-diagnostics.cjs');
+const {GENERATOR_VERSION} = require('./traffic-plan.cjs');
 const CLASSES = ['Normal','Flash_Crowd','Pure_L7_DDoS','Mixed_Traffic'];
 const hash = data => createHash('sha256').update(data).digest('hex');
 const readJSON = file => JSON.parse(fs.readFileSync(file,'utf8'));
@@ -17,6 +18,12 @@ function labelFor(records, requested) {
   if (!records.length || !CLASSES.includes(requested) || records.some(r=>!r.request_id || r.status == null || !['legitimate','attack'].includes(r.ground_truth))) return null;
   const human = records.filter(r=>r.ground_truth==='legitimate');
   const bots = records.filter(r=>r.ground_truth==='attack');
+  if (records.some(r => r.behavior_version === GENERATOR_VERSION)) {
+    if (records.some(r => r.behavior_version !== GENERATOR_VERSION ||
+      (r.ground_truth === 'legitimate' ? r.behavior !== 'registration_journey' : !['poll','cache_bust','crawl'].includes(r.behavior)))) return null;
+    if (requested === 'Mixed_Traffic' && (Math.min(human.length, bots.length) < 2 ||
+      human.length / records.length < .1 || bots.length / records.length < .1)) return null;
+  }
   if (requested === 'Mixed_Traffic') return human.length && bots.length ? requested : null;
   if (requested === 'Pure_L7_DDoS') return !human.length && bots.length ? requested : null;
   if (requested === 'Flash_Crowd') return !bots.length && new Set(human.map(r=>r.client_id)).size>=2 ? requested : null;
@@ -80,6 +87,20 @@ function validWindow(row) {
 function quality(rows, sessions, split) {
   const issues=[];
   const groups=new Set(sessions.map(s=>s.group));
+  const workloadChecks=[];
+  for (const group of groups) {
+    const controlled=sessions.filter(s=>s.group===group && s.manifest.generator_version===GENERATOR_VERSION);
+    if(new Set(controlled.map(s=>s.manifest.experiment_seed+'|'+s.manifest.environment_sha256)).size>1)
+      issues.push(`${group}: scenario environment/seed differs; recollect paired conditions`);
+    const pair=['Normal','Flash_Crowd'].map(label=>sessions.find(s=>s.group===group &&
+      s.manifest.generator_version===GENERATOR_VERSION && s.manifest.window_label===label));
+    if(pair.some(s=>!s)) continue;
+    const rates=pair.map(s=>s.events.filter(e=>e.event==='gateway_request' && e.method!=='OPTIONS').length /
+      ((Date.parse(s.manifest.ended_at)-Date.parse(s.manifest.started_at))/1000));
+    const surgeObserved=rates.every(Number.isFinite) && rates[1]>rates[0];
+    workloadChecks.push({group,baseline_rps:rates[0],crowd_rps:rates[1],surge_observed:surgeObserved});
+    if(!surgeObserved) issues.push(`${group}: Flash Crowd did not produce higher observed demand than its Normal baseline`);
+  }
   if(groups.size<25) issues.push(`Need >=25 independent Gateway groups; found ${groups.size}`);
   if(rows.length<2400) issues.push(`Need >=2400 eligible 5-second windows; found ${rows.length}`);
   const distributions={};
@@ -99,7 +120,7 @@ function quality(rows, sessions, split) {
   }
   const variation=Object.fromEntries(FEATURES.map(key=>[key,new Set(rows.map(r=>r[key])).size]));
   for(const key of FEATURES) if(variation[key]<2) issues.push(`${key}: constant or absent; collect meaningful variation`);
-  return {ready:issues.length===0,issues,eligible_windows:rows.length,independent_groups:groups.size,distributions,variation,
+  return {ready:issues.length===0,issues,eligible_windows:rows.length,independent_groups:groups.size,distributions,variation,workload_checks:workloadChecks,
     scope:'Controlled lab training eligibility only; not evidence of real-world generalization or target F1/FPR.',
     feature_order:FEATURES,units:{iat:'seconds',t_up:'seconds',r_ip:'requests/second/IP'}};
 }
@@ -112,6 +133,9 @@ async function prepareTraining(input, output) {
     try {
       const manifest=readJSON(path.join(directory,'manifest.json'));
       if(manifest.schema_version!==VERSION) throw Error('v1/unknown schema: recollect with v2; no silent conversion');
+      if(manifest.generator_version !== GENERATOR_VERSION) throw Error('Recollect with '+GENERATOR_VERSION+'; prior generator semantics are excluded from new training');
+      if(!Number.isSafeInteger(manifest.experiment_seed)||manifest.experiment_seed<1||
+        !/^[a-f0-9]{64}$/.test(manifest.environment_sha256??'')) throw Error('Missing paired experiment environment provenance');
       if(manifest.state!=='closed'||manifest.data_quality!=='joined'||manifest.label_source!=='generator_ground_truth') throw Error('Need closed, joined, generator-labelled capture');
       if(!/^[a-zA-Z0-9_-]{1,100}$/.test(manifest.session_id)) throw Error('Invalid session ID');
       if(sessionIds.has(manifest.session_id))throw Error('Duplicate dataset session ID');
@@ -123,6 +147,7 @@ async function prepareTraining(input, output) {
       const truth=fs.readFileSync(path.join(directory,'request-labels.jsonl'));
       if(hash(raw)!==manifest.events_sha256||hash(truth)!==manifest.ground_truth_sha256) throw Error('Source/ground-truth hash mismatch');
       const events=lines(path.join(directory,'events.jsonl')), labels=lines(path.join(directory,'request-labels.jsonl'));
+      if(labels.some(row => row.behavior_version !== GENERATOR_VERSION)) throw Error('Missing current per-request behavior evidence');
       if(labelFor(labels,manifest.window_label)!==manifest.window_label) throw Error('Label disagrees with request ground truth');
       const requests=events.filter(e=>e.event==='gateway_request');
       const ids=new Set(requests.map(e=>e.request_id));

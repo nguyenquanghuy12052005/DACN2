@@ -50,7 +50,8 @@ async function exportDataset(source, destination, records, startedAt, endedAt, s
   const requests = events.filter(event => event.event === 'gateway_request' && selected.has(event.request_id));
   const missingResponses = records.filter(row => !row.request_id).length;
   const unjoined = selected.size - new Set(requests.map(event => event.request_id)).size;
-  const trustworthy = records.length > 0 && missingResponses === 0 && unjoined === 0 && context.state==='completed' && labelFor(records,scenario)!==null && requests.every(r=>r.schema_version===2);
+  const behaviorCaptured = context.generator_version !== GENERATOR_VERSION || records.every(row => row.behavior_version === GENERATOR_VERSION);
+  const trustworthy = records.length > 0 && missingResponses === 0 && unjoined === 0 && behaviorCaptured && context.state==='completed' && labelFor(records,scenario)!==null && requests.every(r=>r.schema_version===2);
   const connections = new Set(requests.map(event => event.connection_id));
   const metadata = events.filter(event => ['gateway_tls', 'gateway_h2', 'gateway_h2_stream'].includes(event.event) && connections.has(event.connection_id));
   fs.mkdirSync(destination);
@@ -68,6 +69,8 @@ async function exportDataset(source, destination, records, startedAt, endedAt, s
   writeJSON(path.join(destination, 'manifest.json'), {
     schema_version: VERSION,
     generator_version: context.generator_version ?? 'traffic-behavior.v2',
+    experiment_seed: context.seed ?? null,
+    environment_sha256: context.environment ? createHash('sha256').update(JSON.stringify(context.environment)).digest('hex') : null,
     session_id: sessionId,
     source_gateway_session_id: path.basename(path.dirname(source)),
     split_group_id: path.basename(path.dirname(source)),
@@ -108,8 +111,9 @@ async function main() {
   const records = [];
   const clients = [];
   const rng = seededRandom(options.seed);
-  let browser, profiles, state = 'starting', failure = null;
+  let browser, profiles, environment, state = 'starting', failure = null;
   let startedAt, endedAt, skipped = 0;
+  const dispatchCounts = {offered: 0, started: 0, all_clients_busy: 0, no_client_ready: 0};
   const manifest = {
     id, options, generator_version: GENERATOR_VERSION, source_gateway_session_id: liveLock.sessionId,
     split_group_id: liveLock.sessionId,
@@ -133,6 +137,9 @@ async function main() {
     const calibration=[];
     const plans = clientPlans(options);
     manifest.client_profiles = plans;
+    environment = plans.map(({id,engine,fetch_assets,query_probability,ua_override_probability}) =>
+      ({id,engine,fetch_assets,query_probability,ua_override_probability}));
+    manifest.environment_sha256 = createHash('sha256').update(JSON.stringify(environment)).digest('hex');
     for (const plan of plans) {
         const ids = (settings.ids || '').split(',');
         if (!ids.length || ids.some(value => !/^[1-9][0-9]*$/.test(value))) throw Error('Invalid fixture IDs');
@@ -210,6 +217,7 @@ async function main() {
         result = { status: null, request_id: null, error: 'request_failed_or_timeout' };
       }
       const record = { generator_session_id: id, client_id: client.id,engine:client.engine,
+        behavior_version: GENERATOR_VERSION, behavior: client.behavior,
         ground_truth: client.role === 'human' ? 'legitimate' : 'attack',
         started_at: started, completed_at: new Date().toISOString(),
         method: registration ? 'POST' : 'GET',
@@ -222,6 +230,7 @@ async function main() {
     // Jittered dispatch spacing stays >=50ms, with no catch-up queue.
     while (!interrupted && performance.now() < deadline) {
       const tick = performance.now();
+      dispatchCounts.offered++;
       let client;
       for (let offset = 0; offset < clients.length; offset++) {
         const index = (cursor + offset) % clients.length;
@@ -232,6 +241,7 @@ async function main() {
         }
       }
       if (client) {
+        dispatchCounts.started++;
         const task = act(client);
         inFlight.add(task);
         task.then(() => inFlight.delete(task), () => {
@@ -239,7 +249,11 @@ async function main() {
           failure = 'Ground-truth recording failed';
           interrupted = true;
         });
-      } else skipped++;
+      } else {
+        skipped++;
+        if (clients.every(candidate => candidate.busy)) dispatchCounts.all_clients_busy++;
+        else dispatchCounts.no_client_ready++;
+      }
       const interval = Math.max(50, 1000 / options.rps * (.5 + rng()));
       await delay(Math.ceil(Math.max(1, interval - (performance.now() - tick))));
     }
@@ -260,7 +274,8 @@ async function main() {
       await delay(300);
       try {
         dataset = await exportDataset(path.join(liveDirectory, 'dataset'), path.join(out, 'dataset'),
-          records, startedAt, endedAt, options.scenario, id,{state,profiles,generator_version:GENERATOR_VERSION});
+          records, startedAt, endedAt, options.scenario, id,{state,profiles,generator_version:GENERATOR_VERSION,
+            seed:options.seed,environment});
         if (dataset.data_quality !== 'joined') {
           state = 'failed';
           failure = 'Incomplete request attribution; inspect ground-truth.jsonl and source logs';
@@ -272,6 +287,8 @@ async function main() {
     }
     writeJSON(path.join(out, 'manifest.json'), { ...manifest, state, failure,
       started_at: startedAt || null, ended_at: endedAt, skipped_dispatches: skipped,
+      dispatch_counts: dispatchCounts,
+      scheduler: 'bounded_offered_ticks_drop_when_unavailable',
       requests: records.length, errors: records.filter(row => row.status === null).length,
       statuses: records.reduce((counts, row) => { const key = String(row.status); counts[key] = (counts[key] || 0) + 1; return counts; }, {}),
       dataset: dataset || null, cleanup: 'generator_browser_closed_live_retained' });

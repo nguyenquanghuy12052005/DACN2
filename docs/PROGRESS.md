@@ -1,5 +1,128 @@
 # DACN2 — checkpoint tiếp tục dự án
 
+## Source-backed controls and audits — 2026-11-23
+
+User requested similar open-source implementations and evidence-backed fixes.
+Read FRADE at37f85486d800ae96d4ff83000f681a9eab6be5b5 (README/detector.py
+and author design), Grafana QuickPizza at8807687aaa7dd8b90c54f0d200cca72493870ca8
+(k6/foundations/08.arrival-rate.js and official open/closed-model docs), and
+j9mbo pragmatic AWS detector at3e6f89d4e460a1f7fb7fcaaebeaec3b9c4ba1cfa
+(ml/train_baseline_rf.py and load/k6/benign-surge.js). Exact links and transfer
+boundaries are in ARCHITECTURE. No upstream code/dependencies were copied or
+executed. None of these sources implements our exact12-feature end-to-end stack.
+
+Generator v5 retains the v4 stateful journeys, resource/think-time distinction,
+three real bot behaviors, measured-surge and label-evidence checks. New control
+uses one seed per Gateway group across4scenarios, common population and transport
+positions and nuisance draws. Mixed counterbalances Node legitimate/bot role
+between groups. Dataset seed/environment hash are preserved and validated;
+unequal conditions invalidate new preparation. Old v2/v3/v4/intermediate4.1
+captures remain available but are excluded from new v5 preparation.
+
+Scheduler now records offered/started/all-clients-busy/no-ready counters rather
+than hiding missed dispatch capacity. It still drops ticks at its4client cap,
+not a full k6 open executor. No public targets, saturation or capacity claims.
+
+audit-training.py adds fixed RF full-feature and behavior-only evaluations,
+transport/population-only baseline, per-group confusion matrices, Flash recall,
+legitimate-window FPR and worst-group FPR. Warns about single-group holdouts,
+transport-only shortcuts and absent unseen-tool/workload evidence. Fits only
+train; validation/test never select model settings or change predictions.
+Existing3567-row ZIP now flags transport/population shortcuts. Prior95-window
+v4 smoke now flags the RF validation FPR failure rather than presenting test100%
+as acceptance. Evidence: `.local-backups/dataset-audit-20261120/research-audit-final.json`
+and `.local-backups/v4-sanity/research-audit-final.json`.
+
+50 Node tests and3 Python tests PASS before final real v5 smoke. Tests cover
+paired nuisance settings over100seeds, both Node roles in Mixed, experiment
+hash export, paired-condition mismatch, exact FPR/group metrics and invariance
+of fitted training results under changed holdout labels. Final runtime evidence
+and cleanup follow after capture completes. No full model acceptance claimed.
+
+Final v5 runtime receipt:
+`.local-backups/traffic-batches/batch-41f49a7b-6252-4b70-824f-9e48d8d7e2a8/result.json`.
+All8runs across2groups completed886requests with zero request errors/unjoined.
+Verified each group's four scenarios have one seed/environment hash, dispatch
+offered=started+all_busy+no_ready and started=requests; Node plays legitimate
+and bot in the two Mixed runs. All test fixtures cleaned, no active lockfiles.
+Aggregate v5 corpus includes additional trial captures (4groups/39eligible
+windows), so it remains ready:false for volume. Intermediate4.1 sources are
+retained/excluded. Model quality is not established by these small captures.
+
+RF audit additionally calibrates a binary alarm using only validation, retaining
+four-class argmax metrics separately. Score=P(class2)+P(class3); pick a strict
+threshold maximizing validation attack recall under empirical FPR<=.01, freeze
+for test. Missing validation class evidence leaves threshold unavailable;
+recall is reported even if it falls to0. Tests verify test-label changes cannot
+change threshold or training fit. On prior95-row diagnostic, RF argmax has
+validation FPR50%; frozen binary alarm threshold.555833 gives empirical0FPR and
+100%attack recall on validation/test (only8legitimate+8attack windows each).
+This is small-sample calibration evidence, not a1%FPR guarantee or repaired
+four-class model. Artifact `.local-backups/v4-sanity/calibrated-audit.json`.
+Original XGBoost notebook/fit is still absent. No production/policy integration.
+
+## v4 behavioral correction — 2026-11-23
+
+User's v3 evaluation showed accuracy44.20%, macro-F1 39.23%, legitimate-window
+FPR34.55% and Flash recall1/180. Root design review found v3 erased navigation
+structure, overlapped baseline/surge demand, and let think-times flatten the
+offered crowd surge. Scenario names still supplied labels for nearly identical
+workloads. Reducing old shortcuts was insufficient validation of the generator.
+
+v4 retains common3–4client populations, real Chrome/Node capture, bounded local
+transport and common UA override sampling. Legitimate clients now execute an
+ordered course-selection journey, optional cached assets, optional registration
+of the actual selected course, then dwell. Normal baseline demand2–5actions/s
+and inter-journey dwell1.8–4.5s differ from crowd8–16actions/s and0.3–1.4s dwell.
+Within-journey assets/API fetches stay quick. Bots sample persistent poll,
+cache-bust or repeated crawling behavior rather than independent random URLs.
+Mixed combines the actual role implementations. All rates remain <=20actions/s,
+<=4clients,<=300s on test DB/loopback; feature formulas are unchanged.
+
+Per-request behavior/version evidence remains outside X and is required for
+v4 export/preparation. Role/behavior disagreement invalidates labels. Mixed
+windows require >=2requests per role and >=10% share from each role. Old v2/v3
+captures remain on disk but are explicitly excluded from new training rather
+than silently mixed with v4 semantics. Training/Markov group isolation remains.
+
+49 Node tests and2 Python audit tests PASS. New regression verifies that
+registration follows selection of the same course, baseline/crowd share the
+same legitimate journey while inter-journey dwell differs, and bot families
+emit their actual repeated/cache-busting behavior. Additional tests cover
+mixed-label minimum evidence and non-destructive exclusion of obsolete data.
+Preparation also checks that each paired Flash intervention increases actual
+request goodput over Normal in the same Gateway group. An explicitly failed
+surge fixture is rejected. First real batch completed all12 scenario runs,
+zero unjoined, and produced48eligible windows across3Gateway groups. Normal
+goodput2.78–3.10rps versus Flash8.04–10.77rps, all paired surge checks passed.
+Initial fixed-model sanity had only16train/16validation/16test rows, one group
+each: tree test accuracy50%, RF75%, RF validation50%. These preliminary scores
+are recorded rather than hidden. Four more short groups are being collected
+with fixed code/model settings to check workload variation before completion.
+First receipt `.local-backups/traffic-batches/batch-2d13b1b1-2b6d-4453-9fa9-fc3432a3bff8/result.json`.
+Diagnostic scripts/results remain in `.local-backups/v4-sanity/`; no training
+X/y export gate has been lowered for these small-model smoke diagnostics.
+
+Final additional batch completed4more groups with seed1700,15s/scenario:
+`.local-backups/traffic-batches/batch-2c98cf47-fe42-4574-8644-19fd2bcfab93/result.json`.
+Across both batches:7groups/28runs/3879requests,95eligible windows,zero unjoined,
+all Live cleanup:true/no capture errors. All7paired surge checks pass:
+Normal1.80–4.06rps, Flash7.69–11.28rps. Training preparation still ready:false
+because7<25groups and95<2400windows. Actual median Markov scores are Normal-.404,
+Flash-.444,DDoS-3.441,Mixed-1.716, consistent with shared legitimate journeys and
+different observed bot/mixed transitions. No feature values were edited.
+
+Fixed sklearn models used the existing group split and Normal-train-only Markov
+reference:63train rows/5groups,16validation/1group,16test/1group. Depth3 tree
+scores100% on validation/test. RF(n100,depth6,minleaf2,seed42) test100%, but
+validation75% accuracy/macro-F1 .667 and legitimate FPR50% (4Flash windows
+predicted Mixed). These tiny held-outs are inconclusive and the RF failure is
+retained in `.local-backups/v4-sanity/evaluation.json` alongside initial results.
+No model settings were tuned after looking at these holdouts. No claim of
+production DDoS detection or achieved report KPIs; XGBoost is absent locally.
+Generator semantics/regression checks are corrected, while broader model and
+independent-workload validation remain pending. Changes remain local/uncommitted.
+
 ## Generator shortcut audit — 2026-11-20
 
 User supplied batch-4d77f51e-440f-4afb-b989-c89b0d813789 ZIP from a teammate.

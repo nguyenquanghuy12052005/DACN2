@@ -1,5 +1,26 @@
 # Current milestone
 
+2026-11-23 source-backed revision v5: reviewed pinned FRADE/QuickPizza-k6/AWS
+detector source, documented fit/gaps in ARCHITECTURE, added paired environment
+controls and counterbalanced Node role, explicit dropped-dispatch counters and
+RF/behavior-only/transport-only/per-group audit metrics. Source-backed here
+means tested local changes, not imported upstream detection results. 50Node/
+3Python tests pass; final v5 smoke8runs/886requests/2groups confirms paired
+environment, both Node roles and cleanup. Audit adds validation-frozen binary
+alarm with FPR and recall separate from four-class metrics. Full-corpus model
+and blind-workload validation remain open; no1%FPR or deployment claim.
+
+2026-11-23 root correction implemented: v3 erased behavioral distinctions and
+labelled scenario intent even when workloads overlapped. v4 adds stateful
+registration journeys, baseline/crowd demand and inter-journey dwell, three
+explicit bot behaviors, behavior-ground-truth validation and minimum mixed-role
+support. New preparation excludes obsolete v2/v3 generator captures without
+deleting them. 49 Node tests and2 Python tests PASS. Seven real Gateway groups,
+28scenario runs,3879requests,95eligible windows,all surge checks pass and fixtures
+cleaned. Fixed-model diagnostic has63train/16validation/16test rows; both models
+test100%, RF validation75%/legitimate FPR50%, so model quality is unresolved.
+No XGBoost retraining or production acceptance. See latest docs/PROGRESS.md.
+
 Generator shortcut correction (2026-11-20): supplied3567-row ZIP audited;
 depth3 tree independently reproduces100% holdout scores. X/y and Gateway group
 separation pass, but per-class client count/pacing/UA workflows are stereotyped.

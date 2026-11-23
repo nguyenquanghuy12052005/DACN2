@@ -1,5 +1,64 @@
 # DACN2 — L7 cyber-defense lab
 
+## Tham khảo mã nguồn và kiểm soát thí nghiệm — generator v5
+
+Đã đọc FRADE (nhịp tương tác và chuỗi truy cập), QuickPizza/k6 (arrival-rate và
+khả năng generator không đạt tải đặt vào), và repo pragmatic DDoS trên AWS
+(tách validation/test và đánh giá attack chưa thấy). Đường dẫn file/commit và
+phạm vi áp dụng nằm trong docs/ARCHITECTURE.md. Các sửa đổi là code riêng cho
+DACN2, không chạy script phát tải tới website công cộng của các repo tham khảo.
+
+Batch v5 dùng cùng seed cho4kịch bản trong một nhóm Gateway, cố định số client,
+vị trí Chrome/Node và các tham số nuisance giữa các lớp. Mixed luân phiên cho
+Node làm người hợp lệ hoặc bot giữa các nhóm. Nhãn không thể dựa vào quy tắc
+Node luôn là bot trong Mixed. Manifest lưu experiment_seed và hash môi trường;
+prepare-training phát hiện điều kiện thí nghiệm bị lệch. Nếu chạy thủ công,
+dùng cùng --seed cho4kịch bản trong cùng phiên Gateway.
+
+Manifest ghi dispatch_counts: số tick đặt vào, số bắt đầu, số mất vì tất cả
+client bận hoặc chưa client nào sẵn sàng. Đây là lịch phát có giới hạn/drop,
+không tự tăng concurrency để đạt RPS. Giới hạn4client/20thao tác/s giữ nguyên.
+Audit Python bổ sung RF cấu hình cố định với đủ12feature và với feature hành vi,
+baseline transport/population-only, FPR cửa sổ hợp lệ, Flash recall, confusion
+matrix từng nhóm và FPR nhóm tệ nhất. Thiếu nhóm holdout và thiếu kiểm chứng
+attack/tool chưa thấy đều được cảnh báo. Test labels chỉ dùng chấm điểm sau fit.
+Audit RF còn ghi `validation_calibrated_attack_alarm`: tổng xác suất DDoS+Mixed,
+ngưỡng chọn chỉ từ validation để tối đa recall dưới ngân sách FPR1%, rồi giữ
+nguyên khi chấm test. Báo động nhị phân có bảng FPR/attack recall riêng bên cạnh
+kết quả phân loại4lớp. Mỗi model cần calibration riêng; ngưỡng RF trong audit chỉ
+dùng cho chính RF đó. Cỡ mẫu nhỏ chưa chứng minh FPR1% ngoài thực tế.
+
+Chuẩn bị train mới chỉ nhận traffic-behavior.v5. Corpus cũ vẫn được giữ để audit.
+Số liệu đẹp ở repo khác và test nhỏ không bảo đảm mô hình DACN2 đạt KPI. Cần thu
+và đánh giá nhiều phiên độc lập, kiểm thử workload chưa dùng để phát triển, rồi
+mới quyết định có dùng model trong policy hay không.
+
+## Generator v4 — hành vi và nhãn, 2026-11-23
+
+v3 làm các vai trò quá giống nhau: chọn URL gần như ngẫu nhiên, tốc độ Normal/
+Flash chồng lấn và thời gian nghỉ làm mất surge. v4 thay bằng hành vi có trạng
+thái: người hợp lệ mở trang, tải tài nguyên nếu chưa cache, xem danh sách/chọn
+một môn rồi đăng ký đúng môn đã xem. Kết thúc hành trình mới có thời gian đọc/
+suy nghĩ. Normal có nhu cầu nền2–5thao tác/s và nghỉ1.8–4.5s giữa hành trình;
+Flash có nhu cầu8–16thao tác/s và nghỉ0.3–1.4s. Đây là mức lab, phải xem goodput
+thực trong manifest để xác nhận tải quan sát; không suy từ cấu hình gửi.
+`quality-report.json` ghi `workload_checks` so sánh goodput Normal/Flash trong
+cùng nhóm Gateway. Flash không tăng tải quan sát so với baseline thì bộ dữ liệu
+không vượt cổng chuẩn bị train, kể cả đủ số dòng.
+
+Bot thực hiện một trong ba kiểu: poll lặp endpoint, cache-bust query hoặc crawl
+tài nguyên với tỷ lệ lặp được lấy mẫu. Mixed chạy cả hành trình hợp lệ và một
+kiểu bot. Mọi lớp vẫn có3–4client, cả Chrome/Node; UA override được lấy mẫu
+chung, không quy định bot phải có UA giả. Giới hạn tối đa4client/20thao tác/s/
+300s và chỉ localhost/test DB vẫn được giữ. Mỗi request lưu behavior ngoài X.
+Nhãn v4 kiểm tra behavior phù hợp vai trò; Mixed cần ít nhất2request mỗi vai trò
+và mỗi vai trò >=10%request trong cửa sổ. Cửa sổ thiếu bằng chứng không gán nhãn.
+
+Chuẩn bị train mới chỉ nhận `traffic-behavior.v4`. File v2/v3 được giữ nguyên
+nhưng bị loại với lý do trong quality-report, để không trộn lại nhãn/hành vi đã
+biết có vấn đề. Lệnh thu ngắn/dài bên dưới giữ nguyên. Cần dữ liệu mới; thư mục
+CSV cũ không tự trở thành v4. Các phần v2/v3 bên dưới là lịch sử thiết kế.
+
 ## Kiểm tra điểm 100% và generator v3 — 2026-11-20
 
 Audit bộ batch do nhóm cung cấp có 3567 dòng (2272 train, 583 validation,

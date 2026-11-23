@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {scenarios,parseOptions,validateSession,seededRandom,clientPlans,nextAction,nextDelay,scenarioOrder} = require('../lib/traffic-plan.cjs');
+const {scenarios,parseOptions,validateSession,seededRandom,clientPlans,nextAction,nextDelay,scenarioOrder,GENERATOR_VERSION} = require('../lib/traffic-plan.cjs');
 const {exportDataset} = require('../generate-traffic.cjs');
 
 test('scenario plans cap time/load and reject arbitrary target/duplicate options',()=>{
@@ -32,7 +32,7 @@ test('refuse main database, stale session, missing traffic mode and stopped runn
   assert.throws(()=>validateSession(lock,report,{...snapshot,database:'dacn2'}));
 });
 
-test('populations and rates overlap across classes, both engines run in every class, and seeds reproduce profiles',()=>{
+test('populations overlap and offered demand differs between baseline and crowds, both engines run in every class, and seeds reproduce profiles',()=>{
   const summaries = {};
   for (const scenario of Object.keys(scenarios)) {
     const populations = new Set(), rates = new Set(), styles = new Set();
@@ -46,41 +46,73 @@ test('populations and rates overlap across classes, both engines run in every cl
       assert.ok(humans.filter(c => c.engine === 'chrome').length >= humans.length / 2);
       assert.equal(clients.filter(c => c.role === 'bot').length, options.bot);
       populations.add(clients.length); rates.add(options.rps);
-      clients.forEach(c => styles.add(c.style));
+      clients.forEach(c => styles.add(c.behavior));
     }
     assert.deepEqual(populations, new Set([3, 4]));
-    assert.equal(styles.size, 3);
+    assert.equal(styles.size, scenario==='Pure_L7_DDoS'?3:scenario==='Mixed_Traffic'?4:1);
     summaries[scenario] = rates;
   }
   const common = [...summaries.Normal].filter(rate => Object.values(summaries).every(rates => rates.has(rate)));
-  assert.ok(common.length >= 3, 'class rates must overlap');
+  assert.equal(common.length, 0, 'baseline and surge demand must differ before client pacing');
   assert.equal(parseOptions(['Normal', '--rps=20']).rps, 20);
   const orders = new Set(Array.from({length:30}, (_, i) => scenarioOrder(i + 1).join(',')));
   assert.ok(orders.size > 1, 'class must not always occupy the same warmup position');
   assert.deepEqual(new Set(scenarioOrder(1)), new Set(Object.keys(scenarios)));
 });
 
-test('both roles can use every route type, query, registration, UA override and nonzero variable pauses',()=>{
-  const base = clientPlans(parseOptions(['Normal', '--seed=42']))[0];
-  const samples = [];
-  for (const role of ['human', 'bot']) {
-    const client = {...base, role};
-    const rng = seededRandom(99), actions = [], delays = [];
-    for (let i = 0; i < 2000; i++) {
-      actions.push(nextAction(client, ['1', '2', '3'], rng));
-      delays.push(nextDelay(client, rng));
+test('journeys preserve course selection and registration order; bot families implement distinct observed actions',()=>{
+  for(let seed=1;seed<=30;seed++) {
+    const clients=clientPlans(parseOptions(['Mixed_Traffic','--seed='+seed]));
+    for(const client of clients) {
+      const rng=seededRandom(seed), actions=[];
+      for(let i=0;i<100;i++) {
+        const action=nextAction(client,['1','2','3'],rng);actions.push(action);
+        assert.ok(nextDelay(client,rng)>0);
+        if(action.registration) {
+          assert.equal(client.behavior,'registration_journey');
+          assert.equal(actions.at(-2).route,action.route.replace('/registrations',''));
+        }
+      }
+      if(client.behavior==='registration_journey') {
+        assert.equal(actions[0].route,'/lab/page');
+        assert.ok(actions.some(a=>a.registration));
+      } else {
+        assert.ok(actions.every(a=>!a.registration));
+        if(client.behavior==='cache_bust') assert.ok(actions.every(a=>a.route.includes('?nonce=')));
+        else assert.ok(actions.some((a,i)=>i>0&&a.route===actions[i-1].route));
+      }
     }
-    assert.ok(actions.some(a => a.registration));
-    assert.ok(actions.some(a => a.route.includes('/lab/assets/')));
-    assert.ok(actions.some(a => a.route.includes('?nonce=')));
-    assert.ok(actions.some(a => a.route.includes('?view=')));
-    assert.ok(actions.some(a => a.spoof) && actions.some(a => !a.spoof));
-    assert.ok(delays.every(n => n > 0));
-    assert.ok(new Set(delays).size > 10);
-    samples.push(actions);
   }
-  assert.deepEqual(samples[0], samples[1], 'the same workflow profile must not choose routes or UA from the role label');
 });
+
+test('crowd human bursts preserve the same journey but wait less between completed journeys than baseline users',()=>{
+  for(let seed=1;seed<=30;seed++) {
+    const normal=clientPlans(parseOptions(['Normal','--seed='+seed]))[0];
+    const crowd=clientPlans(parseOptions(['Flash_Crowd','--seed='+seed]))[0];
+    const a=seededRandom(seed),b=seededRandom(seed);
+    let ended=0;
+    for(let i=0;i<50;i++) {
+      assert.deepEqual(nextAction(normal,['1','2'],a),nextAction(crowd,['1','2'],b));
+      const normalDelay=nextDelay(normal,a),crowdDelay=nextDelay(crowd,b);
+      if(normal.journey_end) {assert.ok(normalDelay>crowdDelay);ended++;}
+      else assert.equal(normalDelay,crowdDelay);
+    }
+    assert.ok(ended>0);
+  }
+});
+
+test('paired scenarios share client population, transport assignment and nuisance settings for a Gateway group',()=>{
+  const nodeRoles = new Set();
+  for(let seed=1;seed<=100;seed++) {
+    const conditions=Object.keys(scenarios).map(scenario=>clientPlans(parseOptions([scenario,'--seed='+seed])));
+    const nuisance=clients=>clients.map(c=>({id:c.id,engine:c.engine,fetch_assets:c.fetch_assets,
+      query_probability:c.query_probability,ua_override_probability:c.ua_override_probability}));
+    for(const clients of conditions) assert.deepEqual(nuisance(clients),nuisance(conditions[0]));
+    nodeRoles.add(conditions[3].find(c=>c.engine==='node').role);
+  }
+  assert.deepEqual(nodeRoles,new Set(['human','bot']));
+});
+
 test('export labels only attributed requests; missing IDs invalidate label and secrets stay out',async()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dacn2-traffic-'));
   try {
@@ -95,6 +127,12 @@ test('export labels only attributed requests; missing IDs invalidate label and s
     assert.equal(result.generator_version,'traffic-behavior.v3');
     assert.equal(result.selected_request_count,1);
     assert.equal(fs.readFileSync(path.join(dir,'complete/events.jsonl'),'utf8').includes('foreign'),false);
+    const current=await exportDataset(source,path.join(dir,'current'),[{request_id:'owned',status:200,ground_truth:'legitimate',
+      client_id:'human1',engine:'chrome',behavior_version:GENERATOR_VERSION,behavior:'registration_journey'}],start,end,'Normal','generator3',
+      {state:'completed',generator_version:GENERATOR_VERSION,seed:27,environment:[{id:'client-0',engine:'chrome'}]});
+    assert.equal(current.experiment_seed,27);
+    assert.match(current.environment_sha256,/^[a-f0-9]{64}$/);
+    assert.equal(current.data_quality,'joined');
     const bad=await exportDataset(source,path.join(dir,'incomplete'),[{request_id:null}],start,end,'Mixed_Traffic','generator2');
     assert.equal(bad.window_label,null);
     assert.equal(bad.data_quality,'incomplete');

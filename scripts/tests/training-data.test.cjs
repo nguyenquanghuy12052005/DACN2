@@ -6,6 +6,7 @@ const path=require('node:path');
 const {labelFor,assignGroups,fitMarkov,validWindow,quality,prepareTraining,writeTrainingPartitions,CLASSES}=require('../lib/training-data.cjs');
 const {FEATURES}=require('../lib/feature-window.cjs');
 const {parse}=require('../collect-dataset.cjs');
+const {GENERATOR_VERSION}=require('../lib/traffic-plan.cjs');
 const human=id=>({request_id:id,status:200,ground_truth:'legitimate',client_id:id,engine:'chrome'});
 test('batch collection needs explicit bounded sessions/duration and refuses arbitrary flags',()=>{
   assert.equal(parse(['--sessions=25','--seconds=180']).sessions,25);
@@ -17,6 +18,41 @@ test('labels require actual role evidence and mixed windows need both roles',()=
   assert.equal(labelFor([human('a'),human('b')],'Flash_Crowd'),'Flash_Crowd');
   assert.equal(labelFor([human('a'),{...human('b'),ground_truth:'attack'}],'Mixed_Traffic'),'Mixed_Traffic');
   assert.equal(labelFor([{...human('a'),status:null}],'Normal'),null);
+});
+
+test('v4 rejects behavior/role disagreement and token mixed labels from one incidental request',()=>{
+  const legitimate = i => ({...human('h'+i),behavior_version:GENERATOR_VERSION,behavior:'registration_journey'});
+  const attack = i => ({...human('b'+i),ground_truth:'attack',behavior_version:GENERATOR_VERSION,behavior:'poll'});
+  assert.equal(labelFor([legitimate(1),legitimate(2),attack(1)],'Mixed_Traffic'),null);
+  assert.equal(labelFor([legitimate(1),legitimate(2),attack(1),attack(2)],'Mixed_Traffic'),'Mixed_Traffic');
+  assert.equal(labelFor([{...legitimate(1),behavior:'poll'}],'Normal'),null);
+  assert.equal(labelFor([...Array.from({length:30},(_,i)=>attack(i)),legitimate(1),legitimate(2)],'Mixed_Traffic'),null);
+});
+
+test('new preparation preserves but excludes captures from obsolete generator contracts',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dacn2-obsolete-'));
+  try {
+    const dataset=path.join(dir,'input','old','dataset');fs.mkdirSync(dataset,{recursive:true});
+    fs.writeFileSync(path.join(dataset,'manifest.json'),JSON.stringify({schema_version:'traffic-window.v2',generator_version:'traffic-behavior.v3'}));
+    const report=await prepareTraining(path.join(dir,'input'),path.join(dir,'output'));
+    assert.match(report.rejected_sources[0].reason,/prior generator semantics/);
+    assert.ok(fs.existsSync(path.join(dataset,'manifest.json')));
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('readiness rejects a crowd intervention that failed to increase measured demand over its paired baseline',()=>{
+  const sessions=['Normal','Flash_Crowd'].map(label=>({group:'g',labels:[],events:Array.from({length:20},()=>({event:'gateway_request',method:'GET'})),
+    manifest:{generator_version:GENERATOR_VERSION,window_label:label,started_at:'2026-11-23T00:00:00Z',ended_at:'2026-11-23T00:00:20Z'}}));
+  let report=quality([],sessions,new Map());
+  assert.equal(report.workload_checks[0].surge_observed,false);
+  assert.ok(report.issues.some(issue=>issue.includes('did not produce higher observed demand')));
+  sessions[1].events.push(...sessions[1].events);
+  report=quality([],sessions,new Map());
+  assert.equal(report.workload_checks[0].surge_observed,true);
+  sessions[0].manifest.experiment_seed=1;
+  sessions[1].manifest.experiment_seed=2;
+  report=quality([],sessions,new Map());
+  assert.ok(report.issues.some(issue=>issue.includes('scenario environment/seed differs')));
 });
 test('group splitting keeps shared Gateway sessions together and fits Markov only from Normal train groups',()=>{
   const sessions=[];
