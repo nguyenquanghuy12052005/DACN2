@@ -5,9 +5,31 @@ const os=require('node:os');
 const path=require('node:path');
 const {labelFor,assignGroups,fitMarkov,validWindow,quality,prepareTraining,writeTrainingPartitions,CLASSES}=require('../lib/training-data.cjs');
 const {FEATURES}=require('../lib/feature-window.cjs');
-const {parse}=require('../collect-dataset.cjs');
+const {parse,archiveExitedGenerator}=require('../collect-dataset.cjs');
+const {spawn}=require('node:child_process');
+const {once}=require('node:events');
 const {GENERATOR_VERSION}=require('../lib/traffic-plan.cjs');
 const human=id=>({request_id:id,status:200,ground_truth:'legitimate',client_id:id,engine:'chrome'});
+
+test('interrupted generator archives only its own dead lock and preserves captured data',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dacn2-lock-'));
+  const lock=path.join(dir,'session.lock');
+  try {
+    const data=path.join(dir,'events.jsonl');fs.writeFileSync(data,'preserve raw data');
+    const id='traffic-00000000-0000-4000-8000-000000000000';
+    fs.writeFileSync(lock,JSON.stringify({id,pid:process.pid}));
+    assert.equal(archiveExitedGenerator(lock,process.pid),null,'live owner must be protected');
+    assert.equal(archiveExitedGenerator(lock,process.pid+1),null,'another owner must be protected');
+    const child=spawn(process.execPath,['-e','process.exit(0)'],{stdio:'ignore'});
+    await once(child,'close');
+    const original=JSON.stringify({id,pid:child.pid});fs.writeFileSync(lock,original);
+    const archived=archiveExitedGenerator(lock,child.pid);
+    assert.equal(fs.existsSync(lock),false);
+    assert.equal(fs.readFileSync(archived,'utf8'),original);
+    assert.equal(fs.readFileSync(data,'utf8'),'preserve raw data');
+    assert.equal(archiveExitedGenerator(lock,child.pid),null);
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+});
 test('batch collection needs explicit bounded sessions/duration and refuses arbitrary flags',()=>{
   assert.equal(parse(['--sessions=25','--seconds=180']).sessions,25);
   for(const args of [[],['--sessions=31','--seconds=10'],['--sessions=1','--seconds=301'],['--sessions=1','--seconds=20','--target=https://example.com']]) assert.throws(()=>parse(args));

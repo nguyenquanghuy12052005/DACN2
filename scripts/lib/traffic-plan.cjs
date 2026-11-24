@@ -14,6 +14,10 @@ function parseOptions(args) {
   const options = { scenario, seconds: 20, seed: 1, engine: 'mixed' };
   const seen = new Set();
   for (const flag of flags) {
+    if(flag === '--holdout') {
+      if(seen.has('holdout')) throw Error('Duplicate --holdout');
+      seen.add('holdout');options.holdout=true;continue;
+    }
     if (flag.startsWith('--engine=')) {
       if(seen.has('engine') || !['chrome','node','mixed'].includes(flag.slice(9))) throw Error('Use --engine=chrome|node|mixed');
       seen.add('engine');options.engine=flag.slice(9);continue;

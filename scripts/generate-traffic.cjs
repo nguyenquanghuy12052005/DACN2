@@ -12,6 +12,7 @@ const {sourceProxy,nodeClient}=require('./lib/traffic-clients.cjs');
 
 const root = path.resolve(__dirname, '..');
 const base = path.join(root, '.local-backups/traffic');
+const holdoutBase = path.join(root, '.local-backups/model-holdouts/traffic');
 const lockFile = path.join(base, 'session.lock');
 const origin = 'http://127.0.0.1:5173';
 const gateway = 'https://127.0.0.1:18444';
@@ -38,7 +39,7 @@ function writeJSON(file, value) {
 function requestStop() {
   const lock = readJSON(lockFile);
   if (!/^traffic-[a-f0-9-]{36}$/.test(lock.id)) throw Error('Invalid generator lock');
-  fs.writeFileSync(path.join(base, lock.id, 'stop.request'), '');
+  fs.writeFileSync(path.join(lock.purpose === 'model_holdout' ? holdoutBase : base, lock.id, 'stop.request'), '');
   console.log('Generator stop requested; Live remains available.');
 }
 
@@ -102,10 +103,11 @@ async function main() {
   validateSession(liveLock, liveReport, await snapshot());
   const { chromium } = require('../dashboard/node_modules/playwright');
   const id = 'traffic-' + randomUUID();
-  const out = path.join(base, id);
+  const out = path.join(options.holdout ? holdoutBase : base, id);
   fs.mkdirSync(base, { recursive: true });
+  if(options.holdout) fs.mkdirSync(holdoutBase, {recursive:true});
   const lockFd = fs.openSync(lockFile, 'wx');
-  fs.writeSync(lockFd, JSON.stringify({ id, pid: process.pid }));
+  fs.writeSync(lockFd, JSON.stringify({ id, pid: process.pid, ...(options.holdout ? {purpose:'model_holdout'} : {}) }));
   fs.closeSync(lockFd);
   fs.mkdirSync(out);
   const records = [];
@@ -213,8 +215,9 @@ async function main() {
       try {
         result = await client.send(route,registration?{studentCode:'G_'+id.slice(-8)+'_'+client.id+'_'+action}:undefined,
           spoof);
-      } catch {
-        result = { status: null, request_id: null, error: 'request_failed_or_timeout' };
+      } catch (error) {
+        result = { status: null, request_id: null, error: 'request_failed_or_timeout',
+          error_detail: String(error.message).replace(/[a-f0-9]{64}/gi,'[redacted]').slice(0,500) };
       }
       const record = { generator_session_id: id, client_id: client.id,engine:client.engine,
         behavior_version: GENERATOR_VERSION, behavior: client.behavior,
@@ -278,7 +281,8 @@ async function main() {
             seed:options.seed,environment});
         if (dataset.data_quality !== 'joined') {
           state = 'failed';
-          failure = 'Incomplete request attribution; inspect ground-truth.jsonl and source logs';
+          failure = records.find(row=>row.error_detail)?.error_detail ||
+            'Incomplete request attribution; inspect ground-truth.jsonl and source logs';
         }
       } catch {
         state = 'failed';

@@ -1,5 +1,87 @@
 # DACN2 — L7 cyber-defense lab
 
+## Train XGBoost từ bộ CSV đã được duyệt
+
+### Kiểm thử model đã lưu bằng traffic local mới
+
+Mở Docker Desktop, đợi Engine running. Trong terminal tại repo:
+
+```powershell
+$env:Path += ';E:\ai\project-tools\go\bin;E:\ai\project-tools\Docker\resources\bin'
+docker compose --env-file .env.team -f compose.team.yaml up -d postgres
+node scripts/test-model.cjs --model=.local-backups/models/xgboost-caf5858c-first --seconds=30 --seed=700100
+```
+
+Lệnh tự mở Gateway/backend trên database test, chạy4kịch bản và dọn fixture.
+Giới hạn3–4clients,20actions/s,10–60giây mỗi kịch bản. Không chạy Live hoặc
+collect-dataset đồng thời. Ctrl+C yêu cầu dừng có cleanup. Mặc định dùng Python
+tại E:/ai/project-tools/dacn2-ml trên máy này; máy khác có thể chỉ định
+`--python=PATH` hoặc biến `DACN2_ML_PYTHON` trỏ tới interpreter có requirements.
+
+Đây là dự đoán sau khi mỗi kịch bản kết thúc: in số cửa sổ5giây được dự đoán
+vào từng lớp, chưa phải cảnh báo realtime. Model/Markov/schema giữ nguyên,
+không fit lại. Chỉ12feature số được đưa vào predict, nhãn dùng sau để chấm điểm.
+Cửa sổ thiếu dữ liệu/đang dở được ghi lý do và bỏ qua, không điền0.
+
+Raw traffic giữ riêng ở `.local-backups/model-holdouts/traffic`, không được
+prepare-training quét cùng dữ liệu train. Kết quả ở `.local-backups/model-tests/`:
+`result.json` xác nhận cleanup/hash model, `evaluation.json` có confusion matrix,
+MacroF1/FPR và từng thư mục phase có `predictions.csv`/`phase-result.json`.
+Giữ dataset gốc để kiểm tra group provenance theo metadata model.
+Đây là phiên Gateway mới của cùng họ workloadv5; chưa là đánh giá công cụ/
+hành vi tấn công chưa thấy hoặc chứng minh máy bị DDoS bão hòa. Không tự chặn IP.
+
+`scripts/train-xgboost.py` yêu cầu thư mục `training` có `ready:true`, đủ
+12 feature và các file X/y/groups/schema/Markov. Giữ nguyên split theo Gateway;
+fit trên train, chọn vòng học bằng validation, chấm test sau khi fit.
+Mặc định CPU tối đa 2 luồng, không cần GPU. Không chạy lại generator để train.
+
+Cài môi trường Python trên E (máy đã có Python):
+
+```powershell
+python -m venv E:\ai\project-tools\dacn2-ml
+$env:PIP_CACHE_DIR = 'E:\ai\cache\pip'
+& E:\ai\project-tools\dacn2-ml\Scripts\python.exe -m pip install -r scripts/requirements-training.txt
+```
+
+Chọn đúng batch đã thu thành công, dùng thư mục model mới mỗi lần:
+
+```powershell
+$batch = Get-ChildItem .local-backups/traffic-batches -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$modelDir = ".local-backups/models/xgboost-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+& E:\ai\project-tools\dacn2-ml\Scripts\python.exe scripts/train-xgboost.py "$($batch.FullName)/training" $modelDir
+Get-Content "$modelDir/metrics.json"
+```
+
+Artifact gồm `model.ubj`, metadata/version/hash nguồn, schema, Markov train-only,
+metrics/confusion matrices từng lớp/nhóm và dự đoán test. Không ghi đè model cũ.
+Xuất báo cáo 4 biểu đồ giống hình evaluation (PNG và SVG, không train lại):
+
+```powershell
+$env:MPLCONFIGDIR = 'E:\ai\cache\matplotlib'
+& E:\ai\project-tools\dacn2-ml\Scripts\python.exe scripts/report-xgboost.py $modelDir
+```
+
+Ảnh `evaluation-report.png` và bản vector `evaluation-report.svg` nằm trong
+thư mục model. Giữ thư mục dataset gốc ở đường dẫn ghi trong metadata; script
+kiểm hash đầu vào, dự đoán test và đường validation trước khi vẽ. Đường train
+được tính bằng cách replay từng prefix của model đã lưu, chỉ vẽ các vòng còn
+trong artifact. Vòng học trên biểu đồ tính từ 1. Không ghi đè báo cáo đã có.
+
+`metrics.json` phân biệt dự đoán 4 lớp với alarm nhị phân có threshold chỉ fit
+trên validation. FPR theo cửa sổ không phải tỷ lệ chặn nhầm từng client.
+Chạy `audit-training.py` để kiểm tra shortcut; điểm lab cao chưa chứng minh
+nhận diện DDoS trên workload mới. Giữ test này để báo cáo, không chỉnh model
+dựa trên điểm test rồi báo lại như một phép thử độc lập.
+
+Nếu generator bị dừng đột ngột, batch ghi `failed_generator` với scenario,
+exit_code và đường dẫn log trong result.json. Controller lưu riêng session.lock
+của đúng tiến trình con đã chết để lần thu sau không bị chặn bởi khóa cũ;
+file khóa của tiến trình còn chạy hoặc thuộc owner khác vẫn được bảo vệ.
+Raw data của lượt gián đoạn được giữ và không vào train. Lỗi request có thêm
+chi tiết đã che token trong ground-truth.jsonl. Dùng Ctrl+C trong terminal thu
+để dừng có cleanup; Chrome headless và Node là các thành phần của lượt thu.
+
 ## Tham khảo mã nguồn và kiểm soát thí nghiệm — generator v5
 
 Đã đọc FRADE (nhịp tương tác và chuỗi truy cập), QuickPizza/k6 (arrival-rate và

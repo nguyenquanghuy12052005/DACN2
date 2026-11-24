@@ -606,3 +606,28 @@ Phần này ghi mục đích/cách đo; không phải evidence runtime hay bản
 - M1-04b gofmt/vet/full tests/race/build và controlled compiled smoke PASS,
   evidence trong API_CONTRACT.md/PROGRESS.md. M1-04a trước đó chỉ review docs.
   User Gateway vẫn cần restart để nạp code; window12features chưa triển khai.
+
+## Frozen-model fresh-capture test — 2026-11-24
+
+`node scripts/test-model.cjs --model=PATH [--seconds=10..60] [--seed=N]`
+reuses the existing owned Live lifecycle with one independent Gateway group,
+test DB, localhost-only bounded3–4clients/max20actions/s and four v5 scenarios.
+Optional `--python=PATH` selects a Python environment with training requirements.
+Collector mode remains unchanged for normal dataset batches. Holdout generator
+shares the exclusive generator lock but writes under model-holdouts/traffic,
+outside the training collector's scan. Stop requests honor the owned holdout
+directory. No existing data or model is overwritten.
+
+Predict occurs at each phase end, not realtime: replay full5second windows
+with frozen saved Markov reference and observed calibrated fingerprint profiles.
+Staged feature replay manifest contains no scenario labels. Python predicts
+from exactly12finite ordered numeric features; only then joins window labels
+for evaluation. Reject previously used train/validation/test Gateway groups,
+changed schema/reference hashes and incomplete/invalid windows. No resampling,
+model fit, Markov fit or threshold recalibration. Snapshot hashes of model/schema/
+reference/metadata before/after. Report four-class confusion/MacroF1/legitimate
+windowFPR separately from client blocking; no mitigation is implemented here.
+
+This establishes fresh captures with familiar generator families only. It does
+not establish unseen-workload robustness, attack saturation or detection delay
+during an active phase. Cleanup must be confirmed before reporting completion.

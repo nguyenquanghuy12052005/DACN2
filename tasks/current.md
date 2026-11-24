@@ -1,5 +1,38 @@
 # Current milestone
 
+2026-11-24 frozen-model fresh capture: test-model.cjs runs bounded4phases on
+test DB, archives holdout traffic separately and predicts12features with saved
+XGBoost+Markov. No fit/refit; original training/validation/test groups refused.
+Actual seed700100/30s:24eligible windows,accuracy87.50%,macroF1 87.34%,
+legitimate-windowFPR1/12=8.33%. Normal6/6,Pure6/6,Flash5/6,Mixed4/6.
+Flash1 falsely Mixed; Mixed2 predicted Pure. All12attack-bearing windows flagged
+as Pure/Mixed, but only one new group/familiarv5family, not generalization proof.
+SHA model/schema/reference/metadata unchanged; cleanup confirmed. Phase-end
+evaluation, not realtime or automatic blocking. See PROGRESS for evidence.
+
+2026-11-23 report: report-xgboost.py renders4panel PNG/SVG from saved model,
+verified source hashes/test confusion matrix/validation replay. Train curve
+reconstructed from saved model prefixes; no refit. First model figure604test/
+6groups generated and visually checked, with lab/shortcut caveat. Model quality
+on fresh independently designed workloads remains open.
+
+2026-11-23 first offline XGBoost: large seed10000 batch completed; prepared
+corpus3718windows/34Gateway groups, ready:true. Added bounded2CPU training,
+strict schema/group/Markov checks, validation-only early stopping, saved model,
+metrics and predictions. Tests prove changed test labels cannot alter saved
+model and reloading reproduces predictions. First frozen run2638train/476val/
+604test scores100% on test; depth3 tree also100%, using l_markov and s_mux.
+No split overlap or duplicate vectors found. Shortcut/unseen-workload evidence
+remains unresolved; no production/DDoS effectiveness claim. See PROGRESS.
+
+2026-11-23 interrupted-process recovery: source capture shows Chrome requests
+failed after user reported Task Manager closure. Separate5002 generator died
+without final logging and left a dead lock. Controller now records exit cause
+and archives only its own confirmed-dead child lock, preserving raw data and
+protecting live/foreign owners. 51 Node tests PASS; exact full5002 retry completed
+all12runs/1809requests/3Gateway groups, zero unjoined requests and confirmed
+cleanup. Corpus119eligible windows/9groups; ready:false only for volume minima.
+
 2026-11-23 source-backed revision v5: reviewed pinned FRADE/QuickPizza-k6/AWS
 detector source, documented fit/gaps in ARCHITECTURE, added paired environment
 controls and counterbalanced Node role, explicit dropped-dispatch counters and

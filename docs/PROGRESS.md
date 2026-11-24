@@ -1,5 +1,124 @@
 # DACN2 — checkpoint tiếp tục dự án
 
+## Frozen-model fresh local traffic evaluation — 2026-11-24
+
+User explicitly requested implementing/running an attack-to-model test. Added
+test-model.cjs wrapper and frozen-model.py, reusing owned collect-dataset Live
+lifecycle, Node feature replay and existing v5 generator. --holdout retains the
+exclusive traffic lock but sends raw captures to model-holdouts/traffic outside
+the training scan. One new Gateway group,10–60seconds/phase,4scenarios,
+3–4clients/max20actions per second, test DB only. Default collection unchanged.
+Original model/schema/Markov/metadata hashes are snapshotted before/after.
+Saved schema/reference hashes and original group provenance are checked before
+prediction; all old train/validation/test Gateway groups are refused. Feature
+replay strips labels, uses saved training Markov, predicts only12finite numeric
+measurements and joins truth afterwards. Partial/missing/invalid windows skipped
+with reasons. No fitting, resplitting, threshold calibration or client mitigation.
+Predictions are produced after each phase, not realtime during it.
+
+Docker was stopped; opened its existing E installation, then started the existing
+Postgres container (no recreation/deletion). First batch0b90cb12 failed before
+traffic because Postgres15433 was stopped; logs retained. Successful retry
+batch31dddc7f-a473-47b8-ab8e-f97a79a0c4f1 used seed700100,30seconds/phase,
+Gateway1795489108342.24full windows,4trailing partial windows excluded.
+Results:Normal6/6,Pure_L7_DDoS6/6,Flash_Crowd5/6(one falseMixed),Mixed4/6
+(two falsePure). Overall accuracy87.50%,macroF1 87.3377%,legitimate-windowFPR
+1/12=8.33%. All12attack-bearing windows were assigned an attack-bearing class;
+this does not erase the legitimate false alert or the Mixed/Pure confusion.
+Same familiar v5 workload family, one new group; not unseen-tool, saturation or
+production evidence. No tuning based on these observed holdout results.
+
+Model SHA3895463439ecd2ddeffc0f2271e69e2480b94b89e983d33a667857b759df14ee
+unchanged, as were schema/reference/metadata. Live result cleanup:true; both
+active locks removed, services stopped and owned test fixtures cleaned. Docker/
+Postgres left available. Reports:result.json,evaluation.json,per-phase
+predictions.csv and phase-result.json in the model-tests batch directory.
+Final verification:53Node tests,7Python tests and git diff --check PASS.
+Tests cover bounds/foreign targets,
+holdout flag semantics, truth-independent prediction, skipped partial windows,
+old-group refusal, reference tamper refusal and model-byte preservation.
+
+## Four-panel model evaluation figure — 2026-11-23
+
+User requested the supplied evaluation image layout. Added report-xgboost.py
+and pinned existing matplotlib3.10.9. Generates evaluation-report.png (3600x2520)
+and SVG in the selected model directory without fitting. Uses saved metadata,
+metrics, source data and model, checks every input hash, exact feature schema,
+group independence, model rounds, reproduced test confusion matrix and replayed
+validation curve against the recorded history. Reconstructs previously unlogged
+train loss from retained boosting prefixes, limited to the actual saved rounds.
+Includes row-normalized confusion matrix with counts, per-class Precision/Recall/
+F1, train/validation log-loss and all12gain importances. Chart rounds are1-based
+(394 versus stored best_iteration393). Existing output files are protected.
+
+Actual first model figure:604test windows/6groups,accuracy100%,macroF1 100%,
+legitimate-windowFPR0. Figure explicitly retains lab/shortcut/unknown-workload
+limits and distinguishes window FPR from client false blocking. Replay and hash
+self-checks PASS; both outputs generated and PNG visually inspected, legend
+spacing corrected. Original dataset/model/metrics unchanged. Rendering drafts
+retained separately. No retraining, inference integration or live traffic test.
+
+## First offline XGBoost — 2026-11-23
+
+User asked for the next training step after the long collection. Batch
+caf5858c-5416-46cc-9cea-b5e96a1c15c5 completed with ready:true: combined corpus
+3718eligible windows/34independent Gateway groups;2638train/476validation/
+604test rows and22/6/6groups. No exact vector, source-session or Gateway-group
+overlap between splits; Markov provenance passes. No raw data changed.
+
+Added scripts/train-xgboost.py and pinned requirements-training.txt. Reuses
+audit loader and validation-only binary-alarm threshold. Requires approved
+quality, exact schema/label mapping, complete finite inputs, four classes in
+each partition, disjoint source groups/sessions and train-only Markov provenance.
+One frozen configuration: CPU hist2threads,400round cap,depth4,learning_rate.05,
+seed42, regularization and30round validation-only early stopping with save_best.
+Test is evaluated after fitting; no search/resplit/resampling. Saves model.ubj,
+schema, Markov reference, diagnostics, package/parameter/input hashes, per-class/
+per-group metrics, validation-frozen binary alarm and test probabilities.
+Rejects an existing output directory. No deployment or policy integration.
+
+Installed XGBoost3.4.1 in E:/ai/project-tools/dacn2-ml, with existing Python
+numpy2.3.3/sklearn1.8.0 via system-site-packages; pip cache/temp stay on E.
+Three existing audit tests and two new training tests PASS. New tests reject
+quality failures, group leakage and non-training Markov reference, confirm model
+reload predictions, preserve existing artifacts, and demonstrate that changing
+only test labels leaves the serialized fitted model and best iteration identical.
+
+Actual first run at .local-backups/models/xgboost-caf5858c-first: best_iteration
+393 (zero-based), test604rows accuracy1.0,macroF1 1.0,legitimate-windowFPR0.
+Audit at .local-backups/training/audit-caf5858c.json warns that a depth3 tree also
+achieves100% on both holdouts: l_markov thresholds -5.03/-1.26 distinguish bot/
+mixed/human; s_mux8.25 distinguishes Normal/Flash. This is evidence that the
+controlled workloads remain easy to separate, not proof of actual label leakage
+or real-world robustness. Both saved metrics and docs warn against treating this
+as acceptance. Need fresh independently designed workloads/unseen tools; do not
+repeatedly tune against the now-observed test set. No target KPI claim.
+
+## Interrupted traffic process recovery — 2026-11-23
+
+User batch seed5000 failed in Normal/5001 with11Chrome request failures while
+Node stayed healthy; user reported terminating Chrome in Task Manager. Exact
+5001 rerun subsequently completed all4scenarios/747requests without errors.
+New seed5002 batch bf143a0a exited during its first generator, with empty child
+log, unfinished manifest and a session.lock for pid28404 that no longer existed.
+Cause of that abrupt process exit is not known from the old evidence.
+
+Controller now records child exit code/scenario/log path and archives only a
+matching, confirmed-dead child lock after an abnormal exit. It protects live
+or unrelated owners and preserves all captured data. Archived the known orphan
+lock from28404 to permit retry. Request exceptions now retain bounded,
+64hex-token-redacted details and propagate the first detail to the failure
+summary instead of hiding it under generic attribution text.
+
+51 Node tests PASS, including an actual exited-child/live-owner/foreign-owner
+lock regression with raw-data preservation. Exact full seed5002 retry completed
+under batch35e26922-2e5e-4273-85f1-9eaa1f072e2a: all12scenario runs,
+1809requests,3Gateway groups, zero unjoined requests or generator failures.
+All3Live sessions confirm cleanup and neither active session.lock remains.
+Elapsed4m45s. Corpus now119eligible windows/9groups; ready:false has only the
+25group/2400window volume issues. This successful retry does not establish the
+unknown cause of the earlier abrupt exit or model generalization.
+
 ## Source-backed controls and audits — 2026-11-23
 
 User requested similar open-source implementations and evidence-backed fixes.

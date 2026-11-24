@@ -1,0 +1,79 @@
+import csv
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import test_train_xgboost as fixtures
+
+spec = importlib.util.spec_from_file_location("frozen_model", Path(__file__).resolve().parents[1] / "frozen-model.py")
+frozen = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(frozen)
+
+
+class FrozenModelTests(unittest.TestCase):
+    def fixture(self, root):
+        source = root / "data"
+        source.mkdir()
+        fixtures.TrainXGBoostTests().fixture(source)
+        reference = source / 'markov-reference.json'
+        reference.write_text(json.dumps({**json.loads(reference.read_text()), "kind": "train_reference"}))
+        model = root / "model"
+        fixtures.training.train(source, model)
+        truth = root / "truth.json"
+        truth.write_text(json.dumps({"source_gateway_session_id": "new", "session_id": "new-capture",
+                                     "data_quality": "joined", "requested_scenario": "Pure_L7_DDoS",
+                                     "window_labels": {"0": "Pure_L7_DDoS", "1": "Pure_L7_DDoS"}}))
+        return model, truth
+
+    def windows(self, directory):
+        directory.mkdir()
+        (directory / "manifest.json").write_text(json.dumps({"split_group_id": "new", "session_id": "new-capture", "split_role": "holdout"}))
+        coverage = {key: 10 for key in ("requests", "ip", "query", "static", "grease", "m_cross", "h2_streams")}
+        coverage["h2_capture_errors"] = 0
+        vector = [.3, .5, 0., 4., 1., 2., 0., .2, 1., .8, -1., .01]
+        with (directory / "windows.csv").open("w", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["window_start", "window_end", "window_status", "coverage", *frozen.audit.FEATURES])
+            writer.writerow(["2026-11-24T00:00:00Z", "2026-11-24T00:00:05Z", "complete", json.dumps(coverage), *vector])
+            writer.writerow(["2026-11-24T00:00:05Z", "2026-11-24T00:00:06Z", "partial", json.dumps(coverage), *vector])
+
+    def test_truth_never_changes_prediction_partial_capture_is_skipped_and_model_stays_frozen(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            model, truth = self.fixture(root)
+            first, second = root / "first", root / "second"
+            self.windows(first)
+            self.windows(second)
+            model_before = (model / "model.ubj").read_bytes()
+            a = frozen.phase(model, first, truth)
+            labels = json.loads(truth.read_text())
+            labels["window_labels"]["0"] = "Normal"
+            truth.write_text(json.dumps(labels))
+            frozen.phase(model, second, truth)
+            left = json.loads((first / "phase-result.json").read_text())
+            right = json.loads((second / "phase-result.json").read_text())
+            self.assertEqual(a["rows"], 1)
+            self.assertEqual(a["skipped"], 1)
+            self.assertEqual(left["windows"][0]["probabilities"], right["windows"][0]["probabilities"])
+            self.assertEqual((model / "model.ubj").read_bytes(), model_before)
+            with self.assertRaisesRegex(ValueError, "preserved"):
+                frozen.phase(model, first, truth)
+
+    def test_rejects_seen_gateway_group_and_changed_frozen_markov(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            model, truth = self.fixture(root)
+            phase = root / "phase"
+            self.windows(phase)
+            (phase / "manifest.json").write_text('{"split_role":"holdout","split_group_id":"train"}')
+            with self.assertRaisesRegex(ValueError, "new, joined Gateway"):
+                frozen.phase(model, phase, truth)
+            (model / "markov-reference.json").write_text('{}')
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                frozen.check(model)
+
+
+if __name__ == "__main__":
+    unittest.main()
