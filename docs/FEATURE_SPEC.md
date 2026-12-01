@@ -631,3 +631,20 @@ windowFPR separately from client blocking; no mitigation is implemented here.
 This establishes fresh captures with familiar generator families only. It does
 not establish unseen-workload robustness, attack saturation or detection delay
 during an active phase. Cleanup must be confirmed before reporting completion.
+## Giao thức dataset v6
+
+V6 sử dụng lại 12 feature và sự kiện Gateway v2. Catalogue `dacn2-dataset.v6`
+ghi các phiên đã đóng, partition chỉ định trước, nhóm Gateway và mã thiết bị/mạng
+đã ẩn danh. Ground truth là JSONL riêng theo request ID, với `client_id`,
+`ground_truth` (`legitimate` hoặc `attack`) và `source` (`human_observed`,
+`scripted_legitimate` hoặc `authorized_capture`). Vai trò đến từ hồ sơ thu thập,
+độc lập với URL, JA4, HTTP/2 và nhịp truy cập.
+
+Phiên hợp lệ khai báo `baseline` hoặc `crowd`. Crowd cần baseline cùng nhóm
+và cùng thiết bị/mạng, có RPS hợp lệ cao hơn baseline và ít nhất hai client theo
+ground truth trong cửa sổ. Cửa sổ có cả hai vai trò là Mixed, kể cả khi tỷ lệ
+thiểu số thấp. Cửa sổ trong capture đối chứng một vai trò tấn công có nhãn Pure.
+Thiếu ghép request hoặc bằng chứng crowd thì giữ trạng thái không nhãn. Kiểm tra
+coverage dựa trên telemetry thật, cho phép nhiều client dùng chung một IP.
+Markov chỉ học từ phiên baseline train có ground truth hợp lệ đầy đủ. Các cửa
+sổ thiếu feature được giữ trong CSV kiểm toán cùng lý do và mẫu số coverage.

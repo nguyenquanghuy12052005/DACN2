@@ -592,3 +592,128 @@ about two seconds. See [feature contract](docs/FEATURE_SPEC.md) for limits/evide
 Traffic generation is restricted to explicitly authorized isolated lab targets, with bounded load/duration/resources, emergency stop, and cleanup.
 
 The master plan targets a reproducible capstone lab demo. Production deployment and real-user validation remain separate unfulfilled quality goals under CONSTRAINTS.md. Academic acceptance and the mandatory 12-feature scope remain open in tasks/current.md; lab evidence must not be reported as production or real-user validation.
+## Chuẩn bị dataset v6 và train trên Colab
+
+### Pilot Normal nhanh trên Windows
+
+Mở hai PowerShell tại thư mục dự án. Trong cửa sổ đầu chạy
+`node scripts/pilot-dataset.js start` (thêm `--team-db` nếu dùng DB team).
+Chờ dashboard mở rồi thao tác trên Chrome lab khoảng 30–60 giây, gồm vài lượt
+xem danh sách hoặc chi tiết môn trong cùng 5 giây. Trong cửa sổ thứ hai chạy
+`node scripts/pilot-dataset.js finish` và nhập số thứ tự request của bạn, ví dụ
+`1,2,3`. Script chỉ dừng phiên pilot của chính nó, xác nhận cleanup test DB,
+rồi tự tạo catalogue, nhãn, CSV và báo cáo trong `.local-backups/dataset-pilots/`.
+Giữ cửa sổ đầu mở đến khi `finish` xác nhận đóng capture. Pilot này đo độ phủ
+cho Normal, sau đó dùng workflow dưới đây cho catalogue nhiều phiên.
+Khi PID trong khóa dashboard đã dừng, `start` tự lưu khóa thành file
+`*.stale.lock` rồi tiếp tục. Nếu PID còn chạy, `start` giữ nguyên khóa.
+
+### Chuẩn bị catalogue nhiều phiên
+
+Để tự xuất ZIP **giả lập 100 dòng** kiểm tra notebook, chạy các lệnh PowerShell
+dưới đây ở gốc dự án. Bộ fixture chia 80:10:10 theo thứ tự train, validation,
+test (80/10/10 dòng cho fixture 100 dòng).
+Từng tập có cả bốn nhãn với số lượng lệch nhau.
+
+```powershell
+$env:DACN2_PILOT_FIXTURE_ROWS = '100'
+$env:DACN2_PILOT_TEST_ZIP = Join-Path $PWD '.local-backups/pilot-100-colab.zip'
+New-Item -ItemType Directory -Force .local-backups | Out-Null
+node --test scripts/tests/dataset-v6.test.cjs
+```
+
+Khi test PASS, nạp `pilot-100-colab.zip` vào notebook với `ALLOW_PILOT = True`.
+Đặt `DACN2_PILOT_FIXTURE_ROWS = '1000'` và đặt tên ZIP riêng để tạo 1.000 dòng
+theo cùng tỷ lệ. Notebook hiển thị accuracy theo nhãn (đúng trên tổng mẫu thật)
+và ghi lại số đúng, số mẫu cùng tỷ lệ trong `metrics.json`.
+Nếu chạy lại, chọn tên ZIP mới. File cũ được giữ nguyên. Fixture này dành cho
+kiểm tra đường chạy và đọc kết quả khi lệch lớp.
+
+Trong fixture cập nhật, các cửa sổ có nhịp và chuỗi route thay đổi. Một số cửa
+sổ khác nhãn cố ý giữ dữ liệu giống nhau để kiểm thử kiểm soát chồng lấn.
+`quality-report.json` ghi số vector trùng chính xác 12 feature với lớp khác,
+kèm ví dụ session và thời điểm. Nếu toàn bộ một lớp tấn công trong bất kỳ
+tập nào trùng với lớp hợp lệ, script giữ CSV kiểm toán và chặn xuất tập train.
+Notebook kiểm tra lại để phát hiện ZIP cũ. Đọc số cửa sổ DDoS phát hiện được và số
+cảnh báo nhầm trước khi xem accuracy.
+
+Collector v6 và notebook cũng chặn vector giống đủ 12 feature giữa các tập,
+kể cả khi nhãn hoặc mã nguồn capture khác nhau. Báo cáo collector giữ ví dụ
+partition, session và thời điểm để truy vết. Fixture xuất từ các profile sự kiện
+riêng cho từng tập và giữ mẫu khó trong cùng tập. Với đánh giá thật, giữ riêng
+cả nhóm Gateway, thiết bị, mạng và họ kịch bản. Nếu dùng biến thể từ một mẫu gốc
+để tăng dữ liệu, tất cả biến thể cùng nguồn thuộc train. Tạo biến thể sau khi chia
+tập và lưu mã nguồn gốc để đối soát.
+
+Trước khi thu hàng triệu dòng, chạy cổng kiểm tra này trên từng đợt nhỏ. Khi
+gộp đợt, kiểm tra lại xung đột trên toàn bộ dữ liệu bằng cách phân bucket theo
+hash của bộ 12 giá trị và đối chiếu vector đầy đủ trong cùng bucket. Giữ phép
+chia Gateway/thiết bị/mạng toàn cục và fit Markov một lần từ Normal train,
+sau đó dùng cùng bảng Markov để tính feature cho mọi shard. Đo độ phủ, số nhóm
+và số mẫu theo lớp, kiểm tra phân bố các feature quan trọng bị lệch theo máy
+hoặc công cụ, rồi thực hiện một lượt holdout độc lập. Pipeline CSV/ZIP hiện
+tại giới hạn 1.000 phiên mỗi catalogue và 256 MiB dữ liệu giải nén trong
+notebook. Cần pipeline chia shard, kiểm toán hợp nhất và đo RAM/thời gian
+trước khi dùng quy mô hàng triệu dòng.
+
+Ở quy mô một triệu cửa sổ, xây chỉ mục ngoài RAM bằng phân bucket hash hoặc
+external sort theo vector chuẩn hóa và đối chiếu giá trị đầy đủ. Lưu manifest
+split bất biến theo nhóm nguồn để giữ bản gốc và mọi biến thể trong cùng tập.
+Thêm kiểm toán gần trùng theo khoảng cách có scale fit từ train và kiểm tra
+theo nhóm thu để phát hiện các cụm gần như bản sao dù đã qua chốt trùng chính xác.
+Giữ thống kê độ phủ và sai số theo lớp trên holdout độc lập.
+
+Để chạy thử Colab trước đợt thu lớn, dùng Python 3 trên PATH và chạy từ gốc dự án:
+
+```powershell
+node scripts/collect-dataset-v6.cjs .local-backups/pilot-catalogue.json .local-backups/v6-pilot-colab --pilot
+```
+
+Catalogue pilot cần đủ bốn nhãn trên các cửa sổ đủ điều kiện của từng tập
+`train`, `validation`, `test`, với Gateway, thiết bị và mạng tách biệt giữa
+các tập. Giữ phiên máy ngoài dành cho đánh giá mù ngoài catalogue này. Có thể
+dùng lại capture Normal đã thu bằng lệnh start/finish. Đường dẫn trong catalogue
+gốc của phiên cần được tính lại nếu chuyển catalogue sang thư mục khác.
+Khi báo `ready:true`, tải `pilot-colab.zip` lên notebook, bật `ALLOW_PILOT = True`
+và giữ `EVALUATE_BLIND_HOLDOUT = False`. Điểm từ lượt này dùng để kiểm tra pipeline.
+Lệnh chuẩn bị final vẫn áp dụng các ngưỡng đầy đủ và bỏ cờ `--pilot`.
+
+Chạy `node scripts/collect-dataset-v6.cjs catalogue.json <thu-muc-moi>` sau khi đã
+thu các phiên Gateway v2. Script đọc capture offline. Đường dẫn tương đối trong
+catalogue được tính từ thư mục chứa catalogue.
+
+```json
+{
+  "schema": "dacn2-dataset.v6",
+  "sessions": [
+    {
+      "capture": "captures/normal-01/dataset",
+      "truth": "labels/normal-01.jsonl",
+      "mode": "baseline",
+      "partition": "train",
+      "gateway_group": "gateway-01",
+      "device_group": "device-cohort-01",
+      "network_group": "network-01"
+    }
+  ]
+}
+```
+
+Mỗi capture cần `manifest.json` đã đóng và `events.jsonl`. Đặt
+`fingerprint-profiles.json` của capture cạnh hai file đó nếu có. Một dòng JSONL
+ground truth có dạng `{"request_id":"req-01","client_id":"participant-01","ground_truth":"legitimate","source":"human_observed"}`.
+Lấy request ID từ phiên đã thu và nối với hồ sơ người tham gia hoặc hồ sơ
+capture có nhãn. Các mã nhóm phải nhất quán khi cùng thiết bị hoặc mạng xuất
+hiện nhiều phiên. Chọn `baseline`, `crowd` hoặc `challenge` theo hồ sơ thu.
+Mỗi crowd cần một baseline cùng nhóm Gateway, thiết bị và mạng.
+
+Catalogue một phiên dùng để kiểm tra pipeline. Khi `ready:false`, mở
+`dataset.csv` và `quality-report.json` để xem dữ liệu pilot và lý do thiếu,
+kể cả cửa sổ có fingerprint chưa được nhận diện. Khi `ready:true`, nén
+`schema.json`, `markov-reference.json`, `dataset-diagnostics.json`,
+`quality-report.json` và các bộ `*-X.csv`, `*-y.csv`, `*-groups.jsonl` của
+`train`, `validation` và `test`. Gói riêng ba file `holdout-*` cho lượt
+đánh giá cuối và thêm vào ZIP khi đã khóa cấu hình. Notebook
+`scripts/train-xgboost-colab.ipynb` có biến `EVALUATE_BLIND_HOLDOUT` mặc định
+tắt. Nếu bật, notebook đọc holdout và báo điểm, độ phủ, ablation và TreeSHAP
+trên tập này. Giữ nguồn capture và ground truth chi tiết trong lab.

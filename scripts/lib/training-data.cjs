@@ -212,12 +212,12 @@ async function prepareTraining(input, output) {
   if(report.ready) writeTrainingPartitions(output,rows,split);
   return report;
 }
-function writeTrainingPartitions(output,rows,split) {
-  for(const partition of ['train','validation','test']) {
+function writeTrainingPartitions(output,rows,split,partitions=['train','validation','test']) {
+  for(const partition of partitions) {
     const selected=rows.filter(r=>split.get(r.split_group_id)===partition);
     fs.writeFileSync(path.join(output,`${partition}-X.csv`),FEATURES.join(',')+'\n'+selected.map(r=>FEATURES.map(k=>r[k]).join(',')).join('\n')+'\n');
     fs.writeFileSync(path.join(output,`${partition}-y.csv`),'target\n'+selected.map(r=>CLASSES.indexOf(r.window_label)).join('\n')+'\n');
-    fs.writeFileSync(path.join(output,`${partition}-groups.jsonl`),selected.map(r=>JSON.stringify({session_id:r.session_id,split_group_id:r.split_group_id,window_start:r.window_start})).join('\n')+'\n');
+    fs.writeFileSync(path.join(output,`${partition}-groups.jsonl`),selected.map(r=>JSON.stringify({session_id:r.session_id,split_group_id:r.split_group_id,window_start:r.window_start,device_group:r.device_group,network_group:r.network_group})).join('\n')+'\n');
   }
 }
 module.exports={CLASSES,labelFor,assignGroups,fitMarkov,validWindow,quality,prepareTraining,writeTrainingPartitions};

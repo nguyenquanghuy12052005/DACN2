@@ -1,5 +1,10 @@
 # Current milestone
 
+M2–M3 dataset v6: offline capture importer and Colab holdout/ablation/TreeSHAP
+implemented and fixture-tested. Next evidence is capture from actual participants
+and a device/network cohort reserved for blind evaluation. Record coverage and
+per-class errors before selecting any candidate feature beyond the original 12.
+
 2026-11-24 frozen-model fresh capture: test-model.cjs runs bounded4phases on
 test DB, archives holdout traffic separately and predicts12features with saved
 XGBoost+Markov. No fit/refit; original training/validation/test groups refused.

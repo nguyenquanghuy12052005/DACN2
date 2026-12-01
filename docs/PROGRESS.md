@@ -1,5 +1,51 @@
 # DACN2 — checkpoint tiếp tục dự án
 
+## Dataset v6 offline và Colab TreeSHAP
+
+Notebook kiểm toán cửa sổ nguồn trước train. Loại bản sao cùng session/thời
+điểm có X/y/metadata đồng nhất, giữ các quan sát khác nguồn và chỉ số dòng
+gốc khi xuất predictions/SHAP. Xung đột cùng cửa sổ hoặc sai miền feature
+dừng tiền xử lý. Khoảng tham chiếu chỉ lấy từ train. Báo cáo giữ/loại và lý
+do được lưu ở runtime, kèm trong ZIP model khi thành công.
+
+Chốt trùng vector giữa train/validation/test/holdout được áp dụng tại collector
+v6 và notebook. Fixture dùng profile sự kiện riêng cho từng tập. Trường hợp
+clone cùng thông số với metadata khác đã được thêm vào regression test.
+
+Fixture pilot điều chỉnh chuỗi route và nhịp request offline, giữ cửa sổ chồng
+lấn có chủ đích. Collector báo xung đột vector theo từng lớp và chặn export khi
+toàn bộ một lớp tấn công trùng vector hợp lệ trong một partition. Notebook
+kiểm tra lại ZIP và in số phát hiện/bỏ sót/báo nhầm với mẫu số. Quy mô hàng triệu
+dòng vẫn cần chia shard và kiểm toán hợp nhất trước train.
+
+`--pilot` xuất `pilot-colab.zip` sau khi train/validation/test có đủ bốn nhãn
+và qua các kiểm tra provenance. Notebook yêu cầu `ALLOW_PILOT=True` và gắn
+nhãn báo cáo pilot. Fixture 12 cửa sổ đi qua ZIP → XGBoost 3.4.1 → ablation →
+TreeSHAP tại local. Capture thật 1796151430298 cho 3 cửa sổ Normal đủ điều kiện
+ở train và chưa có đủ nhãn/tập để xuất ZIP thật. Các capture traffic cũ tìm
+thấy tại local dùng schema v1; giữ riêng khỏi v6.
+
+Pilot Normal có lệnh `pilot-dataset.js start/finish`. Người thu xác nhận
+request theo số thứ tự, wrapper tự tạo catalogue/ground truth và chạy v6 sau
+khi dashboard xác nhận cleanup test DB. Test chọn request và replay fixture PASS.
+
+Collector nhập capture Gateway v2 đã đóng và ground truth theo request ID, xử lý
+NAT và Mixed ít mẫu thiểu số, từ chối giao thoa phiên/request/Gateway/thiết bị/mạng,
+fit Markov chỉ trên Normal train và xuất CSV kèm coverage. Notebook giữ baseline
+12 features, chọn theo validation, thêm holdout tùy chọn, ablation và TreeSHAP.
+Fixture pilot Node pass, 51 test Node pass khi test socket loopback chạy riêng với
+quyền mạng cục bộ, 7 test Python pass. Chạy các cell tính toán với XGBoost 3.4.1 và
+ZIP v6 giả lập, xác nhận fit, ablation, ảnh/CSV SHAP và tổng đóng góp khớp raw score
+của bốn lớp. Chưa có capture v6 từ người thật/máy ngoài, chưa có metric demo.
+
+## Notebook Colab cho baseline XGBoost — 2026-12-02
+
+`scripts/train-xgboost-colab.ipynb` nhận ZIP của tập `training` v2 đã chia nhóm,
+kiểm tra provenance Markov của Normal thuộc train, chạy cấu hình baseline CPU
+và xuất ZIP model, metrics, dự đoán test và ma trận nhầm lẫn. Kiểm tra cú pháp
+tất cả cell, nạp ZIP lồng thư mục, chấp nhận fixture dữ liệu đầu vào hợp lệ và
+từ chối bảng Markov loại fixture. Chưa chạy fit trên Colab hoặc máy local.
+
 ## Frozen-model fresh local traffic evaluation — 2026-11-24
 
 User explicitly requested implementing/running an attack-to-model test. Added
